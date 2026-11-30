@@ -1,4 +1,4 @@
-use::std::path::PathBuf;
+use ::std::path::PathBuf;
 
 use eframe::egui;
 
@@ -37,6 +37,20 @@ impl ClassroomManager {
 
 impl eframe::App for ClassroomManager {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        egui::Panel::top("top").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(format!(
+                    "Студентов: {} | Компьютеров: {} | В очереди: {}",
+                    self.data.students.len(),
+                    self.data.computers.len(),
+                    self.data.queue.len()
+                ));
+                if let Some(error) = &self.load_error {
+                    ui.colored_label(egui::Color32::RED, error);
+                }
+                ui.separator();
+            })
+        });
         egui::CentralPanel::default().show(ui, |ui| {
             ui.heading("ClassroomManager");
             ui.label("Новый интерфейс строится здесь");
