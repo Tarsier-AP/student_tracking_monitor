@@ -2,9 +2,9 @@ use std::path::PathBuf;
 
 use eframe::egui;
 
-use crate::logic::{assignment, computer};
+use crate::logic::{assignment, computer, queue};
 use crate::models::{
-    Computer, ComputerAvailability, PresenceStatus, Role, Student, StudentId, User,
+    Computer, ComputerAvailability, PresenceStatus, Role, Student, StudentId, User, student,
 };
 use crate::storage::data::AppData;
 
@@ -123,6 +123,75 @@ impl ClassroomManager {
             .ok_or_else(|| String::from("Компьютер не найден"))?;
 
         assignment::assign_student(student, target, &mut self.data.queue)
+    }
+
+    fn enqueue_selected(&mut self) -> Result<(), String> {
+        let Some(id) = self.selected else {
+            return Err(String::from("Студент не выбран"));
+        };
+
+        let student = self
+            .data
+            .students
+            .iter_mut()
+            .find(|student| student.id == id)
+            .ok_or_else(|| String::from("Студент не найден"))?;
+
+        if student.is_archived {
+            return Err(String::from("Студент в архиве"));
+        }
+
+        if student.presence_status == PresenceStatus::AtComputer {
+            return Err(String::from("Студент за компьютером"));
+        }
+
+        queue::enqueue(&mut self.data.queue, id)?;
+
+        student.presence_status = PresenceStatus::Waiting;
+
+        Ok(())
+    }
+
+    fn unassign_selected(&mut self) -> Result<(), String> {
+        let Some(id) = self.selected else {
+            return Err(String::from("Студент не выбран"));
+        };
+
+        let student = self
+            .data
+            .students
+            .iter_mut()
+            .find(|student| student.id == id)
+            .ok_or_else(|| String::from("Студент не найден"))?;
+
+        let computer = self
+            .data
+            .computers
+            .iter_mut()
+            .find(|computer| computer.current_students.contains(&id))
+            .ok_or_else(|| String::from("Студент не за компьютером"))?;
+        assignment::unassign_student(student, computer, &mut self.data.queue)
+    }
+
+    fn dequeue_selected(&mut self) -> Result<(), String> {
+        let Some(id) = self.selected else {
+            return Err(String::from("Студент не выбран"));
+        };
+
+        if !queue::remove(&mut self.data.queue, id) {
+            return Err(String::from("Студента нет в очереди"));
+        }
+
+        if let Some(student) = self
+            .data
+            .students
+            .iter_mut()
+            .find(|student| student.id == id)
+        {
+            student.presence_status = PresenceStatus::Absent;
+        }
+
+        Ok(())
     }
 
     fn toggle_computer(&mut self, index: usize) -> Result<(), String> {
@@ -380,6 +449,32 @@ impl eframe::App for ClassroomManager {
         });
 
         egui::CentralPanel::default().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let has_selection = self.selected.is_some();
+
+                if ui
+                    .add_enabled(has_selection, egui::Button::new("В очередь"))
+                    .clicked()
+                {
+                    eprintln!("В очередь: {:?}", self.selected);
+                }
+
+                if ui
+                    .add_enabled(has_selection, egui::Button::new("Освободить"))
+                    .clicked()
+                {
+                    eprintln!("Освободить: {:?}", self.selected);
+                }
+                if ui
+                    .add_enabled(has_selection, egui::Button::new("Убрать из очереди"))
+                    .clicked()
+                {
+                    eprintln!("Убрать из очереди: {:?}", self.selected);
+                }
+            });
+
+            ui.separator();
+
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
