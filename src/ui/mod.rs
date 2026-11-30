@@ -2,12 +2,15 @@ use ::std::path::PathBuf;
 
 use eframe::egui;
 
+use crate::models::{Role, Student, User};
 use crate::storage::data::AppData;
 
 pub struct ClassroomManager {
     data: AppData,
     path: PathBuf,
     load_error: Option<String>,
+    name: String,
+    group: String,
 }
 
 impl ClassroomManager {
@@ -31,7 +34,32 @@ impl ClassroomManager {
             data,
             path,
             load_error,
+            name: String::new(),
+            group: String::new(),
         }
+    }
+
+    fn add_student(&mut self) -> Result<(), String> {
+        let name = self.name.trim().to_owned();
+        let group: String = self.group.trim().to_owned();
+
+        if name.is_empty() || group.is_empty() {
+            return Err(String::from("ФИО и группа не могут быть пустыми"));
+        }
+
+        let user_id = self.data.new_user_id();
+        let student_id = self.data.new_student_id();
+
+        let user = User::new(user_id, name, Role::Student)?;
+        let student = Student::new(student_id, user_id, group, Vec::new())?;
+
+        self.data.users.push(user);
+        self.data.students.push(student);
+
+        self.name.clear();
+        self.group.clear();
+
+        Ok(())
     }
 }
 
@@ -51,9 +79,33 @@ impl eframe::App for ClassroomManager {
                 ui.separator();
             })
         });
+
+                egui::Panel::left("forms").show(ui, |ui| {
+            ui.heading("Новый студент");
+
+            ui.label("ФИО");
+            ui.text_edit_singleline(&mut self.name);
+
+            ui.label("Группа");
+            ui.text_edit_singleline(&mut self.group);
+
+            let can_add = !self.name.trim().is_empty() && !self.group.trim().is_empty();
+
+            if ui
+            .add_enabled(can_add, egui::Button::new("Добавить студента"))
+            .clicked()
+            {
+                if let Err(error) = self.add_student() {
+                    eprintln!("{error}");
+                }
+            }
+        });
+        
         egui::CentralPanel::default().show(ui, |ui| {
             ui.heading("ClassroomManager");
             ui.label("Новый интерфейс строится здесь");
         });
+
+
     }
 }
