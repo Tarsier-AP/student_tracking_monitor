@@ -83,7 +83,10 @@ impl AppData {
 
         for computer in &self.computers {
             if computer.max_student == 0 {
-                return Err(format!("У компьютера {} нулевая вместимость", computer.id.0));
+                return Err(format!(
+                    "У компьютера {} нулевая вместимость",
+                    computer.id.0
+                ));
             }
 
             for student_id in &computer.current_students {
@@ -91,7 +94,11 @@ impl AppData {
                     return Err(format!("Студент {} назначен дважды", student_id.0));
                 }
 
-                match self.students.iter().find(|student| student.id == *student_id) {
+                match self
+                    .students
+                    .iter()
+                    .find(|student| student.id == *student_id)
+                {
                     Some(student) if student.presence_status == PresenceStatus::AtComputer => {}
                     Some(_) => {
                         return Err(format!(
@@ -127,7 +134,11 @@ impl AppData {
                 return Err(format!("Студент {} стоит в очереди дважды", student_id.0));
             }
 
-            match self.students.iter().find(|student| student.id == *student_id) {
+            match self
+                .students
+                .iter()
+                .find(|student| student.id == *student_id)
+            {
                 Some(student)
                     if student.presence_status == PresenceStatus::Waiting
                         && !student.is_archived => {}
@@ -138,10 +149,7 @@ impl AppData {
                     ));
                 }
                 None => {
-                    return Err(format!(
-                        "В очереди несуществующий студент {}",
-                        student_id.0
-                    ));
+                    return Err(format!("В очереди несуществующий студент {}", student_id.0));
                 }
             }
         }
@@ -171,7 +179,8 @@ impl AppData {
 mod tests {
     use super::*;
     use crate::models::{
-        ComputerPosition, MessageId, Note, PresenceStatus, Role, StudentId, Task, TaskStatus, UserId,
+        ComputerPosition, MessageId, Note, PresenceStatus, Role, StudentId, Task, TaskStatus,
+        UserId,
     };
     use chrono::{NaiveDate, TimeZone, Utc};
     use url::Url;
@@ -333,11 +342,9 @@ mod tests {
         second.id = ComputerId::new(6);
         second.current_students.clear();
         data.computers.push(second);
-        data.room_layout.positions.push(ComputerPosition::new(
-            ComputerId::new(6),
-            3,
-            4,
-        ));
+        data.room_layout
+            .positions
+            .push(ComputerPosition::new(ComputerId::new(6), 3, 4));
 
         assert!(data.validate().is_err());
     }
