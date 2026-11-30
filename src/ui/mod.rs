@@ -1,8 +1,11 @@
-use ::std::path::PathBuf;
+use std::path::PathBuf;
 
 use eframe::egui;
 
-use crate::models::{Computer, PresenceStatus, Role, Student, StudentId, User};
+use crate::logic::{assignment, computer};
+use crate::models::{
+    Computer, ComputerAvailability, PresenceStatus, Role, Student, StudentId, User,
+};
 use crate::storage::data::AppData;
 
 pub struct ClassroomManager {
@@ -49,7 +52,7 @@ impl ClassroomManager {
 
     fn add_student(&mut self) -> Result<(), String> {
         let name = self.name.trim().to_owned();
-        let group: String = self.group.trim().to_owned();
+        let group = self.group.trim().to_owned();
 
         if name.is_empty() || group.is_empty() {
             return Err(String::from("ФИО и группа не могут быть пустыми"));
@@ -72,7 +75,7 @@ impl ClassroomManager {
 
     fn add_computer(&mut self) -> Result<(), String> {
         let computer_name = self.computer_name.trim().to_owned();
-        let computer_room: String = self.computer_room.trim().to_owned();
+        let computer_room = self.computer_room.trim().to_owned();
 
         if computer_name.is_empty() || computer_room.is_empty() {
             return Err(String::from(
@@ -81,7 +84,6 @@ impl ClassroomManager {
         }
 
         let computer_id = self.data.new_computer_id();
-
         let computer = Computer::new(computer_id, computer_name, computer_room, self.seats)?;
 
         self.data.computers.push(computer);
@@ -100,6 +102,55 @@ impl ClassroomManager {
             .find(|user| user.id == student.user_id)
             .map(|user| user.full_name.clone())
             .unwrap_or_default()
+    }
+
+    fn assign_selected(&mut self, index: usize) -> Result<(), String> {
+        let Some(student_id) = self.selected else {
+            return Err(String::from("Студент не выбран"));
+        };
+
+        let student = self
+            .data
+            .students
+            .iter_mut()
+            .find(|student| student.id == student_id)
+            .ok_or_else(|| String::from("Студент не найден"))?;
+
+        let target = self
+            .data
+            .computers
+            .get_mut(index)
+            .ok_or_else(|| String::from("Компьютер не найден"))?;
+
+        assignment::assign_student(student, target, &mut self.data.queue)
+    }
+
+    fn toggle_computer(&mut self, index: usize) -> Result<(), String> {
+        let availability = self
+            .data
+            .computers
+            .get(index)
+            .map(|pc| {
+                if pc.availability == ComputerAvailability::Online {
+                    ComputerAvailability::Offline
+                } else {
+                    ComputerAvailability::Online
+                }
+            })
+            .ok_or_else(|| String::from("Компьютер не найден"))?;
+
+        let target = self
+            .data
+            .computers
+            .get_mut(index)
+            .ok_or_else(|| String::from("Компьютер не найден"))?;
+
+        computer::set_computer_availability(
+            target,
+            availability,
+            &mut self.data.students,
+            &mut self.data.queue,
+        )
     }
 
     fn draw_students(&mut self, ui: &mut egui::Ui) {
@@ -124,23 +175,126 @@ impl ClassroomManager {
 
         let mut clicked = None;
 
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                for (id, name, group, status) in students {
-                    let label = format!("{name} — {group} — {}", status_label(status));
+        for (id, name, group, status) in students {
+            let label = format!("{name} — {group} — {}", status_label(status));
 
-                    if ui
-                        .selectable_label(self.selected == Some(id), label)
-                        .clicked()
-                    {
-                        clicked = Some(id);
-                    }
-                }
-            });
+            if ui
+                .selectable_label(self.selected == Some(id), label)
+                .clicked()
+            {
+                clicked = Some(id);
+            }
+        }
 
         if clicked.is_some() {
             self.selected = clicked;
+        }
+    }
+
+    fn draw_queue(&mut self, ui: &mut egui::Ui) {
+        let queued: Vec<(StudentId, String)> = self
+            .data
+            .queue
+            .iter()
+            .map(|id| {
+                let name = self
+                    .data
+                    .students
+                    .iter()
+                    .find(|student| student.id == *id)
+                    .map(|student| self.user_name(student))
+                    .unwrap_or_default();
+
+                (*id, name)
+            })
+            .collect();
+
+        if queued.is_empty() {
+            ui.label("Очередь пуста");
+            return;
+        }
+
+        let mut clicked = None;
+
+        for (index, (id, name)) in queued.into_iter().enumerate() {
+            let label = format!("{}. {name}", index + 1);
+
+            if ui
+                .selectable_label(self.selected == Some(id), label)
+                .clicked()
+            {
+                clicked = Some(id);
+            }
+        }
+
+        if clicked.is_some() {
+            self.selected = clicked;
+        }
+    }
+
+    fn draw_computers(&mut self, ui: &mut egui::Ui) {
+        let selected_ready = self
+            .selected
+            .and_then(|id| self.data.students.iter().find(|student| student.id == id))
+            .map(|student| {
+                !student.is_archived && student.presence_status != PresenceStatus::AtComputer
+            })
+            .unwrap_or(false);
+
+        let computers: Vec<(usize, String, String, usize, usize, ComputerAvailability)> = self
+            .data
+            .computers
+            .iter()
+            .enumerate()
+            .map(|(index, pc)| {
+                (
+                    index,
+                    pc.name.clone(),
+                    pc.room.clone(),
+                    pc.current_students.len(),
+                    pc.max_student,
+                    pc.availability,
+                )
+            })
+            .collect();
+
+        if computers.is_empty() {
+            ui.label("Компьютеров пока нет");
+            return;
+        }
+
+        for (index, name, room, occupied, max, availability) in computers {
+            ui.horizontal(|ui| {
+                ui.label(format!(
+                    "{name} ({room}) {occupied}/{max}{}",
+                    availability_suffix(availability)
+                ));
+
+                let can_assign = selected_ready
+                    && availability == ComputerAvailability::Online
+                    && occupied < max;
+
+                if ui
+                    .add_enabled(can_assign, egui::Button::new("Назначить"))
+                    .clicked()
+                {
+                    if let Err(error) = self.assign_selected(index) {
+                        eprintln!("{error}");
+                    }
+                }
+
+                let toggle_label = if availability == ComputerAvailability::Online {
+                    "Выключить"
+                } else {
+                    "Включить"
+                };
+
+                if ui.button(toggle_label).clicked() {
+                    if let Err(error) = self.toggle_computer(index) {
+                        eprintln!("{error}");
+                    }
+                }
+            });
         }
     }
 }
@@ -153,21 +307,30 @@ fn status_label(status: PresenceStatus) -> &'static str {
     }
 }
 
+fn availability_suffix(availability: ComputerAvailability) -> &'static str {
+    match availability {
+        ComputerAvailability::Online => "",
+        ComputerAvailability::Offline => " — выключен",
+        ComputerAvailability::Maintenance => " — обслуживание",
+    }
+}
+
 impl eframe::App for ClassroomManager {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         egui::Panel::top("top").show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(format!(
-                    "Студентов: {} | Компьютеров: {} | В очереди: {}",
-                    self.data.students.len(),
-                    self.data.computers.len(),
-                    self.data.queue.len()
-                ));
-                if let Some(error) = &self.load_error {
-                    ui.colored_label(egui::Color32::RED, error);
-                }
+                ui.heading("ClassroomManager");
                 ui.separator();
-            })
+                ui.label(format!("Студентов: {}", self.data.students.len()));
+                ui.separator();
+                ui.label(format!("Компьютеров: {}", self.data.computers.len()));
+                ui.separator();
+                ui.label(format!("В очереди: {}", self.data.queue.len()));
+            });
+
+            if let Some(error) = &self.load_error {
+                ui.colored_label(egui::Color32::RED, error);
+            }
         });
 
         egui::Panel::left("forms").show(ui, |ui| {
@@ -191,8 +354,7 @@ impl eframe::App for ClassroomManager {
             }
 
             ui.separator();
-
-            ui.heading("Новый Компьютер");
+            ui.heading("Новый компьютер");
 
             ui.label("Имя компьютера");
             ui.text_edit_singleline(&mut self.computer_name);
@@ -201,7 +363,7 @@ impl eframe::App for ClassroomManager {
             ui.text_edit_singleline(&mut self.computer_room);
 
             ui.label("Количество мест");
-            ui.add(egui::DragValue::new(&mut self.seats).range(1..=6));
+            ui.add(egui::DragValue::new(&mut self.seats).range(1..=99));
 
             let can_add = !self.computer_name.trim().is_empty()
                 && !self.computer_room.trim().is_empty()
@@ -218,8 +380,20 @@ impl eframe::App for ClassroomManager {
         });
 
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.heading("ClassroomManager");
-            self.draw_students(ui);
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.heading("Студенты");
+                    self.draw_students(ui);
+
+                    ui.separator();
+                    ui.heading("Очередь");
+                    self.draw_queue(ui);
+
+                    ui.separator();
+                    ui.heading("Компьютеры");
+                    self.draw_computers(ui);
+                });
         });
     }
 }
