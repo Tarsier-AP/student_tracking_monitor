@@ -2,7 +2,7 @@ use ::std::path::PathBuf;
 
 use eframe::egui;
 
-use crate::models::{Computer, Role, Student, User};
+use crate::models::{Computer, PresenceStatus, Role, Student, StudentId, User};
 use crate::storage::data::AppData;
 
 pub struct ClassroomManager {
@@ -14,6 +14,7 @@ pub struct ClassroomManager {
     computer_name: String,
     computer_room: String,
     seats: usize,
+    selected: Option<StudentId>,
 }
 
 impl ClassroomManager {
@@ -42,6 +43,7 @@ impl ClassroomManager {
             computer_name: String::new(),
             computer_room: String::new(),
             seats: 1,
+            selected: None,
         }
     }
 
@@ -89,6 +91,65 @@ impl ClassroomManager {
         self.seats = 1;
 
         Ok(())
+    }
+
+    fn user_name(&self, student: &Student) -> String {
+        self.data
+            .users
+            .iter()
+            .find(|user| user.id == student.user_id)
+            .map(|user| user.full_name.clone())
+            .unwrap_or_default()
+    }
+
+    fn draw_students(&mut self, ui: &mut egui::Ui) {
+        let students: Vec<(StudentId, String, String, PresenceStatus)> = self
+            .data
+            .students
+            .iter()
+            .map(|student| {
+                (
+                    student.id,
+                    self.user_name(student),
+                    student.group.clone(),
+                    student.presence_status,
+                )
+            })
+            .collect();
+
+        if students.is_empty() {
+            ui.label("Студентов пока нет");
+            return;
+        }
+
+        let mut clicked = None;
+
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for (id, name, group, status) in students {
+                    let label = format!("{name} — {group} — {}", status_label(status));
+
+                    if ui
+                        .selectable_label(self.selected == Some(id), label)
+                        .clicked()
+                    {
+                        clicked = Some(id);
+                    }
+                }
+            });
+
+        if clicked.is_some() {
+            self.selected = clicked;
+        }
+    }
+}
+
+fn status_label(status: PresenceStatus) -> &'static str {
+    match status {
+        PresenceStatus::Absent => "нет",
+        PresenceStatus::Waiting => "в очереди",
+        PresenceStatus::AtComputer => "за компьютером",
     }
 }
 
@@ -158,7 +219,7 @@ impl eframe::App for ClassroomManager {
 
         egui::CentralPanel::default().show(ui, |ui| {
             ui.heading("ClassroomManager");
-            ui.label("Новый интерфейс строится здесь");
+            self.draw_students(ui);
         });
     }
 }
