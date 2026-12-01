@@ -3,8 +3,10 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::logic::layout;
 use crate::models::{
-    Computer, ComputerId, Note, PresenceStatus, RoomLayout, Student, StudentId, User, UserId,
+    Computer, ComputerId, ComputerPosition, Note, PresenceStatus, RoomLayout, Student, StudentId,
+    User, UserId,
 };
 use crate::storage::json::load_json_or_default;
 
@@ -42,6 +44,34 @@ impl AppData {
     pub fn new_computer_id(&mut self) -> ComputerId {
         self.next_computer_id += 1;
         ComputerId(self.next_computer_id)
+    }
+
+    pub fn normalize_layout(&mut self) -> Result<bool, String> {
+        let computer_ids: Vec<ComputerId> =
+            self.computers.iter().map(|computer| computer.id).collect();
+
+        let mut changed = false;
+
+        for computer_id in computer_ids {
+            let already_placed = self
+                .room_layout
+                .positions
+                .iter()
+                .any(|position| position.computer_id == computer_id);
+
+            if already_placed {
+                continue;
+            }
+
+            let (grid_x, grid_y) = layout::next_free_position(&self.room_layout);
+
+            self.room_layout
+                .add_position(ComputerPosition::new(computer_id, grid_x, grid_y))?;
+
+            changed = true;
+        }
+
+        Ok(changed)
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -357,5 +387,84 @@ mod tests {
         assert_eq!(data.new_student_id(), StudentId(2));
         assert_eq!(data.new_user_id(), UserId(1));
         assert_eq!(data.new_computer_id(), ComputerId(1));
+    }
+
+    #[test]
+    fn normalize_layout_adds_positions_for_all_computers() {
+        let mut data = AppData::default();
+
+        for id in 1..=2 {
+            data.computers.push(
+                Computer::new(
+                    ComputerId::new(id),
+                    format!("PC-{id}"),
+                    String::from("101"),
+                    2,
+                )
+                .unwrap(),
+            );
+        }
+
+        assert!(data.normalize_layout().unwrap());
+
+        assert_eq!(data.room_layout.positions.len(), 2);
+
+        let first = data
+            .room_layout
+            .positions
+            .iter()
+            .find(|position| position.computer_id == ComputerId::new(1))
+            .unwrap();
+        let second = data
+            .room_layout
+            .positions
+            .iter()
+            .find(|position| position.computer_id == ComputerId::new(2))
+            .unwrap();
+
+        assert_eq!((first.grid_x, first.grid_y), (0, 0));
+        assert_eq!((second.grid_x, second.grid_y), (1, 0));
+    }
+
+    #[test]
+    fn normalize_layout_returns_false_when_everything_is_placed() {
+        let mut data = sample_data();
+        let before = data.room_layout.positions.clone();
+
+        assert!(!data.normalize_layout().unwrap());
+
+        assert_eq!(data.room_layout.positions, before);
+    }
+
+    #[test]
+    fn normalize_layout_keeps_existing_positions() {
+        let mut data = AppData::default();
+
+        data.computers
+            .push(Computer::new(ComputerId::new(1), "PC-1".into(), "101".into(), 1).unwrap());
+        data.room_layout
+            .add_position(ComputerPosition::new(ComputerId::new(1), 2, 3))
+            .unwrap();
+
+        data.computers
+            .push(Computer::new(ComputerId::new(2), "PC-2".into(), "101".into(), 1).unwrap());
+
+        assert!(data.normalize_layout().unwrap());
+
+        let first = data
+            .room_layout
+            .positions
+            .iter()
+            .find(|position| position.computer_id == ComputerId::new(1))
+            .unwrap();
+        let second = data
+            .room_layout
+            .positions
+            .iter()
+            .find(|position| position.computer_id == ComputerId::new(2))
+            .unwrap();
+
+        assert_eq!((first.grid_x, first.grid_y), (2, 3));
+        assert_eq!((second.grid_x, second.grid_y), (0, 0));
     }
 }
