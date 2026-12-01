@@ -1,4 +1,5 @@
 mod computers;
+mod main;
 mod queue;
 mod students;
 

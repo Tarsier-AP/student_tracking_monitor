@@ -1,17 +1,17 @@
 mod tabs;
 
-use std::default;
 use std::path::PathBuf;
-use tabs::Tab;
 
 use eframe::egui;
-use serde::{Deserialize, Serialize};
 
-use crate::logic::{assignment, computer, queue};
+use crate::logic::{assignment, computer, layout, queue};
 use crate::models::{
-    Computer, ComputerAvailability, PresenceStatus, Role, Student, StudentId, User, student,
+    Computer, ComputerAvailability, ComputerPosition, PresenceStatus, Role, Student, StudentId,
+    User,
 };
 use crate::storage::data::AppData;
+use crate::storage::json::save_json;
+use tabs::Tab;
 
 pub struct ClassroomManager {
     data: AppData,
@@ -24,6 +24,8 @@ pub struct ClassroomManager {
     seats: usize,
     selected: Option<StudentId>,
     tab: Tab,
+    message: Option<String>,
+    message_is_error: bool,
 }
 
 impl ClassroomManager {
@@ -32,7 +34,7 @@ impl ClassroomManager {
             .unwrap_or_default()
             .join("classroom.json");
 
-        let (data, load_error) = match AppData::load(&path) {
+        let (mut data, load_error) = match AppData::load(&path) {
             Ok(data) => (data, None),
             Err(error) => (
                 AppData::default(),
@@ -42,6 +44,10 @@ impl ClassroomManager {
                 )),
             ),
         };
+
+        if load_error.is_none() && data.normalize_layout().unwrap_or(false) {
+            let _ = save_json(&path, &data);
+        }
 
         Self {
             data,
@@ -54,6 +60,38 @@ impl ClassroomManager {
             seats: 1,
             selected: None,
             tab: Tab::default(),
+            message: None,
+            message_is_error: false,
+        }
+    }
+
+    fn save(&mut self) {
+        if let Some(error) = &self.load_error {
+            self.message = Some(format!("Изменения не сохранены: {error}"));
+            self.message_is_error = true;
+            return;
+        }
+
+        if let Err(error) = save_json(&self.path, &self.data) {
+            self.message = Some(format!(
+                "Не удалось сохранить {}: {error}",
+                self.path.display()
+            ));
+            self.message_is_error = true;
+        }
+    }
+
+    fn report(&mut self, result: Result<(), String>, success: &str) {
+        match result {
+            Ok(()) => {
+                self.message = Some(success.to_owned());
+                self.message_is_error = false;
+                self.save();
+            }
+            Err(error) => {
+                self.message = Some(error);
+                self.message_is_error = true;
+            }
         }
     }
 
@@ -90,9 +128,13 @@ impl ClassroomManager {
             ));
         }
 
+        let (grid_x, grid_y) = layout::next_free_position(&self.data.room_layout);
         let computer_id = self.data.new_computer_id();
         let computer = Computer::new(computer_id, computer_name, computer_room, self.seats)?;
 
+        self.data
+            .room_layout
+            .add_position(ComputerPosition::new(computer_id, grid_x, grid_y))?;
         self.data.computers.push(computer);
 
         self.computer_name.clear();
@@ -244,9 +286,8 @@ impl ClassroomManager {
             .add_enabled(can_add, egui::Button::new("Добавить студента"))
             .clicked()
         {
-            if let Err(error) = self.add_student() {
-                eprintln!("{error}");
-            }
+            let result = self.add_student();
+            self.report(result, "Студент добавлен");
         }
     }
 
@@ -270,12 +311,10 @@ impl ClassroomManager {
             .add_enabled(can_add, egui::Button::new("Добавить компьютер"))
             .clicked()
         {
-            if let Err(error) = self.add_computer() {
-                eprintln!("{error}");
-            }
+            let result = self.add_computer();
+            self.report(result, "Компьютер добавлен");
         }
     }
-
 }
 
 fn status_label(status: PresenceStatus) -> &'static str {
@@ -296,51 +335,16 @@ fn availability_suffix(availability: ComputerAvailability) -> &'static str {
 
 impl eframe::App for ClassroomManager {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.tab, Tab::Main, "Главное");
-            ui.selectable_value(&mut self.tab, Tab::Students, "Студенты");
-            ui.selectable_value(&mut self.tab, Tab::Queue, "Очередь");
-            ui.selectable_value(&mut self.tab, Tab::Computers, "Компьютеры");
-        });
-
-        if self.tab == Tab::Students {
-            egui::Panel::right("forms")
-                .default_size(260.0)
-                .show(ui, |ui| self.draw_student_form(ui));
-        } else if self.tab == Tab::Computers {
-            egui::Panel::right("forms")
-                .default_size(260.0)
-                .show(ui, |ui| self.draw_computer_form(ui));
-        }
-
-        egui::CentralPanel::default().show(ui, |ui| {
+        egui::Panel::top("tabs").show(ui, |ui| {
             ui.horizontal(|ui| {
-                let has_selection = self.selected.is_some();
-                if matches!(self.tab, Tab::Students | Tab::Queue) {
-                    if ui
-                        .add_enabled(has_selection, egui::Button::new("В очередь"))
-                        .clicked()
-                    {
-                        eprintln!("В очередь: {:?}", self.selected);
-                    }
-
-                    if ui
-                        .add_enabled(has_selection, egui::Button::new("Освободить"))
-                        .clicked()
-                    {
-                        eprintln!("Освободить: {:?}", self.selected);
-                    }
-                    if ui
-                        .add_enabled(has_selection, egui::Button::new("Убрать из очереди"))
-                        .clicked()
-                    {
-                        eprintln!("Убрать из очереди: {:?}", self.selected);
-                    }
-                }
+                ui.selectable_value(&mut self.tab, Tab::Main, "Главное");
+                ui.selectable_value(&mut self.tab, Tab::Students, "Студенты");
+                ui.selectable_value(&mut self.tab, Tab::Queue, "Очередь");
+                ui.selectable_value(&mut self.tab, Tab::Computers, "Компьютеры");
             });
         });
 
-        egui::Panel::bottom("bottom").show(ui, |ui| {
+        egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("ClassroomManager");
                 ui.separator();
@@ -354,6 +358,95 @@ impl eframe::App for ClassroomManager {
             if let Some(error) = &self.load_error {
                 ui.colored_label(egui::Color32::RED, error);
             }
+
+            if let Some(message) = &self.message {
+                let color = if self.message_is_error {
+                    egui::Color32::RED
+                } else {
+                    egui::Color32::GREEN
+                };
+
+                ui.colored_label(color, message);
+            }
+        });
+
+        if self.tab == Tab::Students {
+            egui::Panel::right("forms")
+                .default_size(260.0)
+                .show(ui, |ui| self.draw_student_form(ui));
+        } else if self.tab == Tab::Computers {
+            egui::Panel::right("forms")
+                .default_size(260.0)
+                .show(ui, |ui| self.draw_computer_form(ui));
+        }
+
+        egui::CentralPanel::default().show(ui, |ui| {
+            let (can_enqueue, can_unassign, can_dequeue) = {
+                let selected_student = self
+                    .selected
+                    .and_then(|id| self.data.students.iter().find(|student| student.id == id));
+
+                let can_enqueue = selected_student
+                    .map(|student| {
+                        !student.is_archived
+                            && student.presence_status != PresenceStatus::AtComputer
+                            && !self.data.queue.contains(&student.id)
+                    })
+                    .unwrap_or(false);
+
+                let can_unassign = selected_student
+                    .map(|student| student.presence_status == PresenceStatus::AtComputer)
+                    .unwrap_or(false);
+
+                let can_dequeue = self
+                    .selected
+                    .map(|id| self.data.queue.contains(&id))
+                    .unwrap_or(false);
+
+                (can_enqueue, can_unassign, can_dequeue)
+            };
+
+            if matches!(self.tab, Tab::Students | Tab::Queue) {
+                ui.horizontal(|ui| {
+                    if self.tab == Tab::Students
+                        && ui
+                            .add_enabled(can_enqueue, egui::Button::new("В очередь"))
+                            .clicked()
+                    {
+                        let result = self.enqueue_selected();
+                        self.report(result, "Студент поставлен в очередь");
+                    }
+
+                    if self.tab == Tab::Students
+                        && ui
+                            .add_enabled(can_unassign, egui::Button::new("Освободить"))
+                            .clicked()
+                    {
+                        let result = self.unassign_selected();
+                        self.report(result, "Студент освобождён и поставлен в очередь");
+                    }
+
+                    if ui
+                        .add_enabled(can_dequeue, egui::Button::new("Убрать из очереди"))
+                        .clicked()
+                    {
+                        let result = self.dequeue_selected();
+                        self.report(result, "Студент убран из очереди");
+                    }
+                });
+
+                ui.separator();
+            }
+
+            egui::ScrollArea::vertical()
+                .id_salt("central")
+                .auto_shrink([false, false])
+                .show(ui, |ui| match self.tab {
+                    Tab::Main => self.draw_main(ui),
+                    Tab::Students => self.draw_students(ui),
+                    Tab::Computers => self.draw_computers(ui),
+                    Tab::Queue => self.draw_queue(ui),
+                });
         });
     }
 }
