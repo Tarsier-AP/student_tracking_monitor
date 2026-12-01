@@ -1,6 +1,11 @@
+mod tabs;
+
+use std::default;
 use std::path::PathBuf;
+use tabs::Tab;
 
 use eframe::egui;
+use serde::{Deserialize, Serialize};
 
 use crate::logic::{assignment, computer, queue};
 use crate::models::{
@@ -18,6 +23,7 @@ pub struct ClassroomManager {
     computer_room: String,
     seats: usize,
     selected: Option<StudentId>,
+    tab: Tab,
 }
 
 impl ClassroomManager {
@@ -47,6 +53,7 @@ impl ClassroomManager {
             computer_room: String::new(),
             seats: 1,
             selected: None,
+            tab: Tab::default(),
         }
     }
 
@@ -222,150 +229,53 @@ impl ClassroomManager {
         )
     }
 
-    fn draw_students(&mut self, ui: &mut egui::Ui) {
-        let students: Vec<(StudentId, String, String, PresenceStatus)> = self
-            .data
-            .students
-            .iter()
-            .map(|student| {
-                (
-                    student.id,
-                    self.user_name(student),
-                    student.group.clone(),
-                    student.presence_status,
-                )
-            })
-            .collect();
+    fn draw_student_form(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Новый студент");
 
-        if students.is_empty() {
-            ui.label("Студентов пока нет");
-            return;
-        }
+        ui.label("ФИО");
+        ui.text_edit_singleline(&mut self.name);
 
-        let mut clicked = None;
+        ui.label("Группа");
+        ui.text_edit_singleline(&mut self.group);
 
-        for (id, name, group, status) in students {
-            let label = format!("{name} — {group} — {}", status_label(status));
+        let can_add = !self.name.trim().is_empty() && !self.group.trim().is_empty();
 
-            if ui
-                .selectable_label(self.selected == Some(id), label)
-                .clicked()
-            {
-                clicked = Some(id);
+        if ui
+            .add_enabled(can_add, egui::Button::new("Добавить студента"))
+            .clicked()
+        {
+            if let Err(error) = self.add_student() {
+                eprintln!("{error}");
             }
         }
-
-        if clicked.is_some() {
-            self.selected = clicked;
-        }
     }
 
-    fn draw_queue(&mut self, ui: &mut egui::Ui) {
-        let queued: Vec<(StudentId, String)> = self
-            .data
-            .queue
-            .iter()
-            .map(|id| {
-                let name = self
-                    .data
-                    .students
-                    .iter()
-                    .find(|student| student.id == *id)
-                    .map(|student| self.user_name(student))
-                    .unwrap_or_default();
+    fn draw_computer_form(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Новый компьютер");
 
-                (*id, name)
-            })
-            .collect();
+        ui.label("Имя компьютера");
+        ui.text_edit_singleline(&mut self.computer_name);
 
-        if queued.is_empty() {
-            ui.label("Очередь пуста");
-            return;
-        }
+        ui.label("Номер аудитории");
+        ui.text_edit_singleline(&mut self.computer_room);
 
-        let mut clicked = None;
+        ui.label("Количество мест");
+        ui.add(egui::DragValue::new(&mut self.seats).range(1..=99));
 
-        for (index, (id, name)) in queued.into_iter().enumerate() {
-            let label = format!("{}. {name}", index + 1);
+        let can_add = !self.computer_name.trim().is_empty()
+            && !self.computer_room.trim().is_empty()
+            && self.seats > 0;
 
-            if ui
-                .selectable_label(self.selected == Some(id), label)
-                .clicked()
-            {
-                clicked = Some(id);
+        if ui
+            .add_enabled(can_add, egui::Button::new("Добавить компьютер"))
+            .clicked()
+        {
+            if let Err(error) = self.add_computer() {
+                eprintln!("{error}");
             }
         }
-
-        if clicked.is_some() {
-            self.selected = clicked;
-        }
     }
 
-    fn draw_computers(&mut self, ui: &mut egui::Ui) {
-        let selected_ready = self
-            .selected
-            .and_then(|id| self.data.students.iter().find(|student| student.id == id))
-            .map(|student| {
-                !student.is_archived && student.presence_status != PresenceStatus::AtComputer
-            })
-            .unwrap_or(false);
-
-        let computers: Vec<(usize, String, String, usize, usize, ComputerAvailability)> = self
-            .data
-            .computers
-            .iter()
-            .enumerate()
-            .map(|(index, pc)| {
-                (
-                    index,
-                    pc.name.clone(),
-                    pc.room.clone(),
-                    pc.current_students.len(),
-                    pc.max_student,
-                    pc.availability,
-                )
-            })
-            .collect();
-
-        if computers.is_empty() {
-            ui.label("Компьютеров пока нет");
-            return;
-        }
-
-        for (index, name, room, occupied, max, availability) in computers {
-            ui.horizontal(|ui| {
-                ui.label(format!(
-                    "{name} ({room}) {occupied}/{max}{}",
-                    availability_suffix(availability)
-                ));
-
-                let can_assign = selected_ready
-                    && availability == ComputerAvailability::Online
-                    && occupied < max;
-
-                if ui
-                    .add_enabled(can_assign, egui::Button::new("Назначить"))
-                    .clicked()
-                {
-                    if let Err(error) = self.assign_selected(index) {
-                        eprintln!("{error}");
-                    }
-                }
-
-                let toggle_label = if availability == ComputerAvailability::Online {
-                    "Выключить"
-                } else {
-                    "Включить"
-                };
-
-                if ui.button(toggle_label).clicked() {
-                    if let Err(error) = self.toggle_computer(index) {
-                        eprintln!("{error}");
-                    }
-                }
-            });
-        }
-    }
 }
 
 fn status_label(status: PresenceStatus) -> &'static str {
@@ -386,7 +296,51 @@ fn availability_suffix(availability: ComputerAvailability) -> &'static str {
 
 impl eframe::App for ClassroomManager {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        egui::Panel::top("top").show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.tab, Tab::Main, "Главное");
+            ui.selectable_value(&mut self.tab, Tab::Students, "Студенты");
+            ui.selectable_value(&mut self.tab, Tab::Queue, "Очередь");
+            ui.selectable_value(&mut self.tab, Tab::Computers, "Компьютеры");
+        });
+
+        if self.tab == Tab::Students {
+            egui::Panel::right("forms")
+                .default_size(260.0)
+                .show(ui, |ui| self.draw_student_form(ui));
+        } else if self.tab == Tab::Computers {
+            egui::Panel::right("forms")
+                .default_size(260.0)
+                .show(ui, |ui| self.draw_computer_form(ui));
+        }
+
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let has_selection = self.selected.is_some();
+                if matches!(self.tab, Tab::Students | Tab::Queue) {
+                    if ui
+                        .add_enabled(has_selection, egui::Button::new("В очередь"))
+                        .clicked()
+                    {
+                        eprintln!("В очередь: {:?}", self.selected);
+                    }
+
+                    if ui
+                        .add_enabled(has_selection, egui::Button::new("Освободить"))
+                        .clicked()
+                    {
+                        eprintln!("Освободить: {:?}", self.selected);
+                    }
+                    if ui
+                        .add_enabled(has_selection, egui::Button::new("Убрать из очереди"))
+                        .clicked()
+                    {
+                        eprintln!("Убрать из очереди: {:?}", self.selected);
+                    }
+                }
+            });
+        });
+
+        egui::Panel::bottom("bottom").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("ClassroomManager");
                 ui.separator();
@@ -400,95 +354,6 @@ impl eframe::App for ClassroomManager {
             if let Some(error) = &self.load_error {
                 ui.colored_label(egui::Color32::RED, error);
             }
-        });
-
-        egui::Panel::left("forms").show(ui, |ui| {
-            ui.heading("Новый студент");
-
-            ui.label("ФИО");
-            ui.text_edit_singleline(&mut self.name);
-
-            ui.label("Группа");
-            ui.text_edit_singleline(&mut self.group);
-
-            let can_add = !self.name.trim().is_empty() && !self.group.trim().is_empty();
-
-            if ui
-                .add_enabled(can_add, egui::Button::new("Добавить студента"))
-                .clicked()
-            {
-                if let Err(error) = self.add_student() {
-                    eprintln!("{error}");
-                }
-            }
-
-            ui.separator();
-            ui.heading("Новый компьютер");
-
-            ui.label("Имя компьютера");
-            ui.text_edit_singleline(&mut self.computer_name);
-
-            ui.label("Номер аудитории");
-            ui.text_edit_singleline(&mut self.computer_room);
-
-            ui.label("Количество мест");
-            ui.add(egui::DragValue::new(&mut self.seats).range(1..=99));
-
-            let can_add = !self.computer_name.trim().is_empty()
-                && !self.computer_room.trim().is_empty()
-                && self.seats > 0;
-
-            if ui
-                .add_enabled(can_add, egui::Button::new("Добавить компьютер"))
-                .clicked()
-            {
-                if let Err(error) = self.add_computer() {
-                    eprintln!("{error}");
-                }
-            }
-        });
-
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let has_selection = self.selected.is_some();
-
-                if ui
-                    .add_enabled(has_selection, egui::Button::new("В очередь"))
-                    .clicked()
-                {
-                    eprintln!("В очередь: {:?}", self.selected);
-                }
-
-                if ui
-                    .add_enabled(has_selection, egui::Button::new("Освободить"))
-                    .clicked()
-                {
-                    eprintln!("Освободить: {:?}", self.selected);
-                }
-                if ui
-                    .add_enabled(has_selection, egui::Button::new("Убрать из очереди"))
-                    .clicked()
-                {
-                    eprintln!("Убрать из очереди: {:?}", self.selected);
-                }
-            });
-
-            ui.separator();
-
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.heading("Студенты");
-                    self.draw_students(ui);
-
-                    ui.separator();
-                    ui.heading("Очередь");
-                    self.draw_queue(ui);
-
-                    ui.separator();
-                    ui.heading("Компьютеры");
-                    self.draw_computers(ui);
-                });
         });
     }
 }
