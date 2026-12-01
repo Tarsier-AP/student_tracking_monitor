@@ -1,5 +1,8 @@
+mod tabs;
+
 use std::default;
 use std::path::PathBuf;
+use tabs::Tab;
 
 use eframe::egui;
 use serde::{Deserialize, Serialize};
@@ -9,15 +12,6 @@ use crate::models::{
     Computer, ComputerAvailability, PresenceStatus, Role, Student, StudentId, User, student,
 };
 use crate::storage::data::AppData;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
-enum Tab {
-    #[default]
-    Main,
-    Students,
-    Queue,
-    Computers,
-}
 
 pub struct ClassroomManager {
     data: AppData,
@@ -282,150 +276,6 @@ impl ClassroomManager {
         }
     }
 
-    fn draw_students(&mut self, ui: &mut egui::Ui) {
-        let students: Vec<(StudentId, String, String, PresenceStatus)> = self
-            .data
-            .students
-            .iter()
-            .map(|student| {
-                (
-                    student.id,
-                    self.user_name(student),
-                    student.group.clone(),
-                    student.presence_status,
-                )
-            })
-            .collect();
-
-        if students.is_empty() {
-            ui.label("Студентов пока нет");
-            return;
-        }
-
-        let mut clicked = None;
-
-        for (id, name, group, status) in students {
-            let label = format!("{name} — {group} — {}", status_label(status));
-
-            if ui
-                .selectable_label(self.selected == Some(id), label)
-                .clicked()
-            {
-                clicked = Some(id);
-            }
-        }
-
-        if clicked.is_some() {
-            self.selected = clicked;
-        }
-    }
-
-    fn draw_queue(&mut self, ui: &mut egui::Ui) {
-        let queued: Vec<(StudentId, String)> = self
-            .data
-            .queue
-            .iter()
-            .map(|id| {
-                let name = self
-                    .data
-                    .students
-                    .iter()
-                    .find(|student| student.id == *id)
-                    .map(|student| self.user_name(student))
-                    .unwrap_or_default();
-
-                (*id, name)
-            })
-            .collect();
-
-        if queued.is_empty() {
-            ui.label("Очередь пуста");
-            return;
-        }
-
-        let mut clicked = None;
-
-        for (index, (id, name)) in queued.into_iter().enumerate() {
-            let label = format!("{}. {name}", index + 1);
-
-            if ui
-                .selectable_label(self.selected == Some(id), label)
-                .clicked()
-            {
-                clicked = Some(id);
-            }
-        }
-
-        if clicked.is_some() {
-            self.selected = clicked;
-        }
-    }
-
-    fn draw_computers(&mut self, ui: &mut egui::Ui) {
-        let selected_ready = self
-            .selected
-            .and_then(|id| self.data.students.iter().find(|student| student.id == id))
-            .map(|student| {
-                !student.is_archived && student.presence_status != PresenceStatus::AtComputer
-            })
-            .unwrap_or(false);
-
-        let computers: Vec<(usize, String, String, usize, usize, ComputerAvailability)> = self
-            .data
-            .computers
-            .iter()
-            .enumerate()
-            .map(|(index, pc)| {
-                (
-                    index,
-                    pc.name.clone(),
-                    pc.room.clone(),
-                    pc.current_students.len(),
-                    pc.max_student,
-                    pc.availability,
-                )
-            })
-            .collect();
-
-        if computers.is_empty() {
-            ui.label("Компьютеров пока нет");
-            return;
-        }
-
-        for (index, name, room, occupied, max, availability) in computers {
-            ui.horizontal(|ui| {
-                ui.label(format!(
-                    "{name} ({room}) {occupied}/{max}{}",
-                    availability_suffix(availability)
-                ));
-
-                let can_assign = selected_ready
-                    && availability == ComputerAvailability::Online
-                    && occupied < max;
-
-                if ui
-                    .add_enabled(can_assign, egui::Button::new("Назначить"))
-                    .clicked()
-                {
-                    if let Err(error) = self.assign_selected(index) {
-                        eprintln!("{error}");
-                    }
-                }
-
-                let toggle_label = if availability == ComputerAvailability::Online {
-                    "Выключить"
-                } else {
-                    "Включить"
-                };
-
-                if ui.button(toggle_label).clicked() {
-                    if let Err(error) = self.toggle_computer(index) {
-                        eprintln!("{error}");
-                    }
-                }
-            });
-        }
-    }
 }
 
 fn status_label(status: PresenceStatus) -> &'static str {
