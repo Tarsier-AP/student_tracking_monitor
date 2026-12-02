@@ -39,7 +39,6 @@ impl RoomLayout {
         self.add_positions([position])
     }
 
-    /// O(n + k): занятые id и клетки собираются один раз, при ошибке ничего не добавляется.
     pub fn add_positions(
         &mut self,
         positions: impl IntoIterator<Item = ComputerPosition>,
