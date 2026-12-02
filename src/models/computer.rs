@@ -10,6 +10,16 @@ pub enum ComputerAvailability {
     Maintenance,
 }
 
+impl ComputerAvailability {
+    pub fn suffix(self) -> &'static str {
+        match self {
+            Self::Online => "",
+            Self::Offline => "- выключен",
+            Self::Maintenance => "- обслуживание",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Computer {
     pub id: ComputerId,

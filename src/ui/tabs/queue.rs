@@ -7,21 +7,13 @@ impl ClassroomManager {
     pub(crate) fn draw_queue(&mut self, ui: &mut egui::Ui) {
         ui.heading("Очередь");
 
+        let names = self.student_names();
+
         let queued: Vec<(StudentId, String)> = self
             .data
             .queue
             .iter()
-            .map(|id| {
-                let name = self
-                    .data
-                    .students
-                    .iter()
-                    .find(|student| student.id == *id)
-                    .map(|student| self.user_name(student))
-                    .unwrap_or_default();
-
-                (*id, name)
-            })
+            .map(|id| (*id, names.get(id).cloned().unwrap_or_default()))
             .collect();
 
         if queued.is_empty() {
@@ -35,7 +27,7 @@ impl ClassroomManager {
             let label = format!("{}. {name}", index + 1);
 
             if ui
-                .selectable_label(self.selected == Some(id), label)
+                .selectable_label(self.selected_student == Some(id), label)
                 .clicked()
             {
                 clicked = Some(id);
@@ -43,7 +35,7 @@ impl ClassroomManager {
         }
 
         if clicked.is_some() {
-            self.selected = clicked;
+            self.selected_student = clicked;
         }
     }
 }

@@ -1,13 +1,14 @@
 mod tabs;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use eframe::egui;
 
 use crate::logic::{assignment, computer, layout, queue};
 use crate::models::{
-    Computer, ComputerAvailability, ComputerPosition, PresenceStatus, Role, Student, StudentId,
-    User,
+    Computer, ComputerAvailability, ComputerId, ComputerPosition, PresenceStatus, Role, Student,
+    StudentId, User, UserId,
 };
 use crate::storage::data::AppData;
 use crate::storage::json::save_json;
@@ -22,7 +23,8 @@ pub struct ClassroomManager {
     computer_name: String,
     computer_room: String,
     seats: usize,
-    selected: Option<StudentId>,
+    selected_student: Option<StudentId>,
+    selected_computer: Option<ComputerId>,
     tab: Tab,
     message: Option<String>,
     message_is_error: bool,
@@ -58,10 +60,11 @@ impl ClassroomManager {
             computer_name: String::new(),
             computer_room: String::new(),
             seats: 1,
-            selected: None,
+            selected_student: None,
             tab: Tab::default(),
             message: None,
             message_is_error: false,
+            selected_computer: None,
         }
     }
 
@@ -144,17 +147,31 @@ impl ClassroomManager {
         Ok(())
     }
 
-    fn user_name(&self, student: &Student) -> String {
-        self.data
+    fn student_names(&self) -> HashMap<StudentId, String> {
+        let users: HashMap<UserId, &str> = self
+            .data
             .users
             .iter()
-            .find(|user| user.id == student.user_id)
-            .map(|user| user.full_name.clone())
-            .unwrap_or_default()
-    }
+            .map(|user| (user.id, user.full_name.as_str()))
+            .collect();
 
-    fn assign_selected(&mut self, index: usize) -> Result<(), String> {
-        let Some(student_id) = self.selected else {
+        self.data
+            .students
+            .iter()
+            .map(|student| {
+                (
+                    student.id,
+                    users
+                        .get(&student.user_id)
+                        .map(|name| (*name).to_owned())
+                        .unwrap_or_default(),
+                )
+            })
+            .collect()
+    }
+    
+    fn assign_to(&mut self, computer_id: ComputerId) -> Result<(), String> {
+        let Some(student_id) = self.selected_student else {
             return Err(String::from("Студент не выбран"));
         };
 
@@ -162,20 +179,21 @@ impl ClassroomManager {
             .data
             .students
             .iter_mut()
-            .find(|student| student.id == student_id)
-            .ok_or_else(|| String::from("Студент не найден"))?;
+            .find(|student| student_id == student_id)
+            .ok_or_else(|| String::from("Компьютер не найден"))?;
 
         let target = self
             .data
             .computers
-            .get_mut(index)
+            .iter_mut()
+            .find(|computer| computer.id == computer_id)
             .ok_or_else(|| String::from("Компьютер не найден"))?;
 
         assignment::assign_student(student, target, &mut self.data.queue)
     }
 
     fn enqueue_selected(&mut self) -> Result<(), String> {
-        let Some(id) = self.selected else {
+        let Some(id) = self.selected_student else {
             return Err(String::from("Студент не выбран"));
         };
 
@@ -202,28 +220,32 @@ impl ClassroomManager {
     }
 
     fn unassign_selected(&mut self) -> Result<(), String> {
-        let Some(id) = self.selected else {
+        let Some(student_id) = self.selected_student else {
             return Err(String::from("Студент не выбран"));
         };
 
+        self.unassign(student_id)
+    }
+
+    fn unassign(&mut self, student_id: StudentId) -> Result<(), String> {
         let student = self
             .data
             .students
             .iter_mut()
-            .find(|student| student.id == id)
+            .find(|student| student.id == student_id)
             .ok_or_else(|| String::from("Студент не найден"))?;
 
         let computer = self
             .data
             .computers
             .iter_mut()
-            .find(|computer| computer.current_students.contains(&id))
+            .find(|computer| computer.current_students.contains(&student_id))
             .ok_or_else(|| String::from("Студент не за компьютером"))?;
         assignment::unassign_student(student, computer, &mut self.data.queue)
     }
 
     fn dequeue_selected(&mut self) -> Result<(), String> {
-        let Some(id) = self.selected else {
+        let Some(id) = self.selected_student else {
             return Err(String::from("Студент не выбран"));
         };
 
@@ -243,13 +265,14 @@ impl ClassroomManager {
         Ok(())
     }
 
-    fn toggle_computer(&mut self, index: usize) -> Result<(), String> {
+    fn toggle_by_id(&mut self, computer_id: ComputerId) -> Result<(), String> {
         let availability = self
             .data
             .computers
-            .get(index)
-            .map(|pc| {
-                if pc.availability == ComputerAvailability::Online {
+            .iter()
+            .find(|computer| computer.id == computer_id)
+            .map(|computer| {
+                if computer.availability == ComputerAvailability::Online {
                     ComputerAvailability::Offline
                 } else {
                     ComputerAvailability::Online
@@ -260,7 +283,8 @@ impl ClassroomManager {
         let target = self
             .data
             .computers
-            .get_mut(index)
+            .iter_mut()
+            .find(|computer| computer.id == computer_id)
             .ok_or_else(|| String::from("Компьютер не найден"))?;
 
         computer::set_computer_availability(
@@ -315,23 +339,10 @@ impl ClassroomManager {
             self.report(result, "Компьютер добавлен");
         }
     }
-}
-
-fn status_label(status: PresenceStatus) -> &'static str {
-    match status {
-        PresenceStatus::Absent => "нет",
-        PresenceStatus::Waiting => "в очереди",
-        PresenceStatus::AtComputer => "за компьютером",
+    
     }
-}
 
-fn availability_suffix(availability: ComputerAvailability) -> &'static str {
-    match availability {
-        ComputerAvailability::Online => "",
-        ComputerAvailability::Offline => " — выключен",
-        ComputerAvailability::Maintenance => " — обслуживание",
-    }
-}
+    
 
 impl eframe::App for ClassroomManager {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -383,7 +394,7 @@ impl eframe::App for ClassroomManager {
         egui::CentralPanel::default().show(ui, |ui| {
             let (can_enqueue, can_unassign, can_dequeue) = {
                 let selected_student = self
-                    .selected
+                    .selected_student
                     .and_then(|id| self.data.students.iter().find(|student| student.id == id));
 
                 let can_enqueue = selected_student
@@ -399,7 +410,7 @@ impl eframe::App for ClassroomManager {
                     .unwrap_or(false);
 
                 let can_dequeue = self
-                    .selected
+                    .selected_student
                     .map(|id| self.data.queue.contains(&id))
                     .unwrap_or(false);
 

@@ -1,11 +1,13 @@
 use eframe::egui;
 
 use crate::models::{PresenceStatus, StudentId};
-use crate::ui::{ClassroomManager, status_label};
+use crate::ui::ClassroomManager;
 
 impl ClassroomManager {
     pub(crate) fn draw_students(&mut self, ui: &mut egui::Ui) {
         ui.heading("Студенты");
+
+        let names = self.student_names();
 
         let students: Vec<(StudentId, String, String, PresenceStatus)> = self
             .data
@@ -14,7 +16,7 @@ impl ClassroomManager {
             .map(|student| {
                 (
                     student.id,
-                    self.user_name(student),
+                    names.get(&student.id).cloned().unwrap_or_default(),
                     student.group.clone(),
                     student.presence_status,
                 )
@@ -29,10 +31,10 @@ impl ClassroomManager {
         let mut clicked = None;
 
         for (id, name, group, status) in students {
-            let label = format!("{name} — {group} — {}", status_label(status));
+            let label = format!("{name} — {group} — {}", status.label());
 
             if ui
-                .selectable_label(self.selected == Some(id), label)
+                .selectable_label(self.selected_student == Some(id), label)
                 .clicked()
             {
                 clicked = Some(id);
@@ -40,7 +42,7 @@ impl ClassroomManager {
         }
 
         if clicked.is_some() {
-            self.selected = clicked;
+            self.selected_student = clicked;
         }
     }
 }

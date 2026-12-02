@@ -1,33 +1,39 @@
 use eframe::egui;
 
-use crate::models::{ComputerAvailability, PresenceStatus};
-use crate::ui::{ClassroomManager, availability_suffix};
+use crate::models::{ComputerAvailability, ComputerId, PresenceStatus};
+use crate::ui::ClassroomManager;
 
 impl ClassroomManager {
     pub(crate) fn draw_computers(&mut self, ui: &mut egui::Ui) {
         ui.heading("Компьютеры");
 
         let selected_ready = self
-            .selected
+            .selected_student
             .and_then(|id| self.data.students.iter().find(|student| student.id == id))
             .map(|student| {
                 !student.is_archived && student.presence_status != PresenceStatus::AtComputer
             })
             .unwrap_or(false);
 
-        let computers: Vec<(usize, String, String, usize, usize, ComputerAvailability)> = self
+        let computers: Vec<(
+            ComputerId,
+            String,
+            String,
+            usize,
+            usize,
+            ComputerAvailability,
+        )> = self
             .data
             .computers
             .iter()
-            .enumerate()
-            .map(|(index, pc)| {
+            .map(|computer| {
                 (
-                    index,
-                    pc.name.clone(),
-                    pc.room.clone(),
-                    pc.current_students.len(),
-                    pc.max_student,
-                    pc.availability,
+                    computer.id,
+                    computer.name.clone(),
+                    computer.room.clone(),
+                    computer.current_students.len(),
+                    computer.max_student,
+                    computer.availability,
                 )
             })
             .collect();
@@ -37,11 +43,11 @@ impl ClassroomManager {
             return;
         }
 
-        for (index, name, room, occupied, max, availability) in computers {
+        for (id, name, room, occupied, max, availability) in computers {
             ui.horizontal(|ui| {
                 ui.label(format!(
                     "{name} ({room}) {occupied}/{max}{}",
-                    availability_suffix(availability)
+                    availability.suffix()
                 ));
 
                 let can_assign = selected_ready
@@ -52,7 +58,7 @@ impl ClassroomManager {
                     .add_enabled(can_assign, egui::Button::new("Назначить"))
                     .clicked()
                 {
-                    let result = self.assign_selected(index);
+                    let result = self.assign_to(id);
                     self.report(result, "Студент назначен");
                 }
 
@@ -63,7 +69,7 @@ impl ClassroomManager {
                 };
 
                 if ui.button(toggle_label).clicked() {
-                    let result = self.toggle_computer(index);
+                    let result = self.toggle_by_id(id);
                     self.report(result, "Состояние компьютера изменено");
                 }
             });

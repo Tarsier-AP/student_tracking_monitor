@@ -20,6 +20,26 @@ pub enum TaskStatus {
     Done,
 }
 
+impl PresenceStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Absent => "нет",
+            Self::Waiting => "в очереди",
+            Self::AtComputer => "за компьютером"
+        }
+    }
+}
+
+impl TaskStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::NotStarted => "не начато",
+            Self::InProgress => "в работе",
+            Self::Done => "готово",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Task {
     pub title: String,
