@@ -1,4 +1,4 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -109,6 +109,12 @@ impl AppData {
 
         let mut assigned = HashSet::new();
 
+        let students: HashMap<StudentId, &Student> = self
+            .students
+            .iter()
+            .map(|student| (student.id, student))
+            .collect();
+
         for computer in &self.computers {
             if computer.max_student == 0 {
                 return Err(format!(
@@ -122,11 +128,7 @@ impl AppData {
                     return Err(format!("Студент {} назначен дважды", student_id.0));
                 }
 
-                match self
-                    .students
-                    .iter()
-                    .find(|student| student.id == *student_id)
-                {
+                match students.get(student_id) {
                     Some(student) if student.presence_status == PresenceStatus::AtComputer => {}
                     Some(_) => {
                         return Err(format!(
@@ -162,11 +164,7 @@ impl AppData {
                 return Err(format!("Студент {} стоит в очереди дважды", student_id.0));
             }
 
-            match self
-                .students
-                .iter()
-                .find(|student| student.id == *student_id)
-            {
+            match students.get(student_id) {
                 Some(student)
                     if student.presence_status == PresenceStatus::Waiting
                         && !student.is_archived => {}

@@ -51,69 +51,21 @@ impl ComputerState {
     }
 }
 
-struct Cell {
-    computer_id: ComputerId,
-    name: String,
+struct Cell<'a> {
+    computer: &'a Computer,
     color: egui::Color32,
-    tooltip: String,
 }
 
-impl Cell {
-    fn new(
-        computer: &Computer,
-        students: &HashMap<StudentId, &Student>,
-        names: &HashMap<StudentId, String>,
-    ) -> Self {
-        let state = ComputerState::of(computer);
-        let mut tooltip = format!(
-            "{} · {} · {} · {}/{}",
-            computer.name,
-            computer.room,
-            state.label(),
-            computer.current_students.len(),
-            computer.max_student
-        );
-
-        if let Some(code) = &computer.inventory_code {
-            tooltip.push_str(&format!("\nинв. {code}"));
-        }
-
-        if let Some(ip) = &computer.ip {
-            tooltip.push_str(&format!("\nIP {ip}"));
-        }
-
-        for student_id in &computer.current_students {
-            let Some(student) = students.get(student_id) else {
-                continue;
-            };
-
-            let name = names.get(student_id).map(String::as_str).unwrap_or("");
-
-            match &student.task {
-                Some(task) => tooltip.push_str(&format!(
-                    "\n{name} — {} ({})",
-                    task.title,
-                    task.status.label()
-                )),
-                None => tooltip.push_str(&format!("\n{name} — без задания")),
-            }
-        }
-
-        Self {
-            computer_id: computer.id,
-            name: computer.name.clone(),
-            color: state.color(),
-            tooltip,
-        }
-    }
+struct MapView<'a> {
+    cells: HashMap<(u64, u64), Cell<'a>>,
+    students: HashMap<StudentId, &'a Student>,
+    names: HashMap<StudentId, &'a str>,
+    columns: u64,
+    rows: u64,
 }
 
-struct MapView {
-    cells: HashMap<(u64, u64), Cell>,
-}
-
-impl MapView {
-    fn build(manager: &ClassroomManager) -> Self {
+impl<'a> MapView<'a> {
+    fn build(manager: &'a ClassroomManager) -> Self {
         let computers: HashMap<ComputerId, &Computer> = manager
             .data
             .computers
@@ -130,9 +82,11 @@ impl MapView {
 
         let names = manager.student_names();
         let mut cells = HashMap::new();
+        let mut columns = layout::GRID_SIZE;
+        let mut rows = 1;
 
         for position in &manager.data.room_layout.positions {
-            let Some(computer) = computers.get(&position.computer_id) else {
+            let Some(computer) = computers.get(&position.computer_id).copied() else {
                 continue;
             };
 
@@ -140,69 +94,125 @@ impl MapView {
                 continue;
             }
 
+            columns = columns.max(position.grid_x + 1);
+            rows = rows.max(position.grid_y + 1);
+
             cells.insert(
                 (position.grid_x, position.grid_y),
-                Cell::new(computer, &students, &names),
+                Cell {
+                    computer,
+                    color: ComputerState::of(computer).color(),
+                },
             );
         }
 
-        Self { cells }
+        Self {
+            cells,
+            students,
+            names,
+            columns,
+            rows,
+        }
     }
 
-    fn columns(&self) -> u64 {
-        let max_x = self
-            .cells
-            .keys()
-            .map(|(grid_x, _)| *grid_x)
-            .max()
-            .unwrap_or(0);
-
-        layout::GRID_SIZE.max(max_x + 1)
-    }
-
-    fn rows(&self) -> u64 {
-        self.cells
-            .keys()
-            .map(|(_, grid_y)| *grid_y)
-            .max()
-            .unwrap_or(0)
-            + 1
-    }
-
-    fn get(&self, grid_x: u64, grid_y: u64) -> Option<&Cell> {
+    fn get(&self, grid_x: u64, grid_y: u64) -> Option<&Cell<'a>> {
         self.cells.get(&(grid_x, grid_y))
     }
+
+    /// Вызывается только для наведённой клетки, поэтому `format!` не стоит ничего в покое.
+    fn draw_tooltip(&self, ui: &mut egui::Ui, computer: &Computer) {
+        let state = ComputerState::of(computer);
+        let mut text = format!(
+            "{} · {} · {} · {}/{}",
+            computer.name,
+            computer.room,
+            state.label(),
+            computer.current_students.len(),
+            computer.max_student
+        );
+
+        if let Some(code) = &computer.inventory_code {
+            text.push_str(&format!("\nинв. {code}"));
+        }
+
+        if let Some(ip) = &computer.ip {
+            text.push_str(&format!("\nIP {ip}"));
+        }
+
+        for student_id in &computer.current_students {
+            let Some(student) = self.students.get(student_id) else {
+                continue;
+            };
+
+            let name = self.names.get(student_id).copied().unwrap_or("");
+
+            match &student.task {
+                Some(task) => text.push_str(&format!(
+                    "\n{name} — {} ({})",
+                    task.title,
+                    task.status.label()
+                )),
+                None => text.push_str(&format!("\n{name} — без задания")),
+            }
+        }
+
+        ui.label(text);
+    }
+}
+
+fn draw_cells(ui: &mut egui::Ui, map: &MapView, selected: &mut Option<ComputerId>) {
+    egui::Grid::new("classroom_map")
+        .spacing([8.0, 8.0])
+        .show(ui, |ui| {
+            for grid_y in 0..map.rows {
+                for grid_x in 0..map.columns {
+                    match map.get(grid_x, grid_y) {
+                        Some(cell) => {
+                            let label = if *selected == Some(cell.computer.id) {
+                                format!("▶ {}", cell.computer.name)
+                            } else {
+                                cell.computer.name.clone()
+                            };
+
+                            let response = ui.add_sized(
+                                [110.0, 70.0],
+                                egui::Button::new(label).fill(cell.color),
+                            );
+
+                            if response.clicked() {
+                                *selected = Some(cell.computer.id);
+                            }
+
+                            response.on_hover_ui(|ui| map.draw_tooltip(ui, cell.computer));
+                        }
+                        None => {
+                            let response =
+                                ui.add_sized([110.0, 70.0], egui::Button::new("").frame(false));
+
+                            if response.clicked() {
+                                *selected = None;
+                            }
+                        }
+                    }
+                }
+
+                ui.end_row();
+            }
+        });
 }
 
 impl ClassroomManager {
     pub(crate) fn draw_main(&mut self, ui: &mut egui::Ui) {
         ui.heading("Карта класса");
 
-        let map = MapView::build(self);
-        let columns = map.columns();
-        let rows = map.rows();
+        let mut selected = self.selected_computer;
 
-        egui::Grid::new("classroom_map")
-            .spacing([8.0, 8.0])
-            .show(ui, |ui| {
-                for grid_y in 0..rows {
-                    for grid_x in 0..columns {
-                        match map.get(grid_x, grid_y) {
-                            Some(cell) => self.draw_computer_cell(ui, cell),
-                            None => {
-                                let response =
-                                    ui.add_sized([110.0, 70.0], egui::Button::new("").frame(false));
+        {
+            let map = MapView::build(self);
+            draw_cells(ui, &map, &mut selected);
+        }
 
-                                if response.clicked() {
-                                    self.selected_computer = None;
-                                }
-                            }
-                        }
-                    }
-
-                    ui.end_row();
-                }
-            });
+        self.selected_computer = selected;
 
         ui.separator();
 
@@ -237,22 +247,6 @@ impl ClassroomManager {
         }
     }
 
-    fn draw_computer_cell(&mut self, ui: &mut egui::Ui, cell: &Cell) {
-        let label = if self.selected_computer == Some(cell.computer_id) {
-            format!("▶ {}", cell.name)
-        } else {
-            cell.name.clone()
-        };
-
-        let response = ui.add_sized([110.0, 70.0], egui::Button::new(label).fill(cell.color));
-
-        if response.clicked() {
-            self.selected_computer = Some(cell.computer_id);
-        }
-
-        response.on_hover_text(cell.tooltip.as_str());
-    }
-
     fn draw_computer_panel(&mut self, ui: &mut egui::Ui, computer_id: ComputerId) {
         let Some(computer) = self
             .data
@@ -275,7 +269,24 @@ impl ClassroomManager {
 
         let seated: Vec<(StudentId, String)> = seated_ids
             .iter()
-            .map(|id| (*id, names.get(id).cloned().unwrap_or_default()))
+            .map(|id| (*id, names.get(id).copied().unwrap_or("").to_owned()))
+            .collect();
+
+        let eligible: Vec<(StudentId, String)> = self
+            .data
+            .students
+            .iter()
+            .filter(|student| {
+                !student.is_archived
+                    && student.presence_status != PresenceStatus::AtComputer
+                    && !seated_ids.contains(&student.id)
+            })
+            .map(|student| {
+                (
+                    student.id,
+                    names.get(&student.id).copied().unwrap_or("").to_owned(),
+                )
+            })
             .collect();
 
         ui.horizontal(|ui| {
@@ -298,48 +309,35 @@ impl ClassroomManager {
             ui.label(description);
         }
 
-        for (student_id, student_name) in seated {
+        for (student_id, student_name) in &seated {
             ui.horizontal(|ui| {
-                ui.label(student_name);
+                ui.label(student_name.as_str());
 
                 if ui.button("Освободить").clicked() {
-                    let result = self.unassign(student_id);
+                    let result = self.unassign(*student_id);
                     self.report(result, "Студент освобождён и поставлен в очередь");
                 }
             });
         }
 
-        let eligible: Vec<StudentId> = self
-            .data
-            .students
-            .iter()
-            .filter(|student| {
-                !student.is_archived
-                    && student.presence_status != PresenceStatus::AtComputer
-                    && !seated_ids.contains(&student.id)
-            })
-            .map(|student| student.id)
-            .collect();
-
         ui.horizontal(|ui| {
-            let selected_name = self
-                .selected_student
-                .filter(|id| eligible.contains(id))
-                .and_then(|id| names.get(&id).cloned())
-                .unwrap_or_else(|| String::from("Выберите студента"));
+            let selected_name = eligible
+                .iter()
+                .find(|(id, _)| Some(*id) == self.selected_student)
+                .map(|(_, name)| name.as_str())
+                .unwrap_or("Выберите студента");
 
             egui::ComboBox::from_id_salt("seat_student")
                 .selected_text(selected_name)
                 .show_ui(ui, |ui| {
-                    for id in &eligible {
-                        let name = names.get(id).cloned().unwrap_or_default();
-                        ui.selectable_value(&mut self.selected_student, Some(*id), name);
+                    for (id, name) in &eligible {
+                        ui.selectable_value(&mut self.selected_student, Some(*id), name.as_str());
                     }
                 });
 
-            let can_seat = self
-                .selected_student
-                .is_some_and(|id| eligible.contains(&id))
+            let can_seat = eligible
+                .iter()
+                .any(|(id, _)| Some(*id) == self.selected_student)
                 && availability == ComputerAvailability::Online
                 && occupied < max;
 

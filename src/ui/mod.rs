@@ -147,7 +147,7 @@ impl ClassroomManager {
         Ok(())
     }
 
-    fn student_names(&self) -> HashMap<StudentId, String> {
+    fn student_names(&self) -> HashMap<StudentId, &str> {
         let users: HashMap<UserId, &str> = self
             .data
             .users
@@ -161,10 +161,7 @@ impl ClassroomManager {
             .map(|student| {
                 (
                     student.id,
-                    users
-                        .get(&student.user_id)
-                        .map(|name| (*name).to_owned())
-                        .unwrap_or_default(),
+                    users.get(&student.user_id).copied().unwrap_or_default(),
                 )
             })
             .collect()

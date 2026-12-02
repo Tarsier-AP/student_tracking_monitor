@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::models::{Computer, ComputerAvailability, PresenceStatus, Student, StudentId};
 
@@ -13,32 +13,35 @@ pub fn set_computer_availability(
         return Ok(());
     }
 
-    for (index, student_id) in computer.current_students.iter().enumerate() {
-        if computer.current_students[..index].contains(student_id) {
+    let mut indexes: HashMap<StudentId, usize> = HashMap::new();
+
+    for (index, student) in students.iter().enumerate() {
+        indexes.entry(student.id).or_insert(index);
+    }
+
+    let queued: HashSet<StudentId> = queue.iter().copied().collect();
+    let mut seen = HashSet::new();
+
+    for student_id in &computer.current_students {
+        if !seen.insert(*student_id) {
             return Err("Студент дублируется у компьютера".into());
         }
 
-        let student = students
-            .iter()
-            .find(|student| student.id == *student_id)
+        let index = indexes
+            .get(student_id)
             .ok_or_else(|| String::from("Студент не найден"))?;
 
-        if student.presence_status != PresenceStatus::AtComputer {
+        if students[*index].presence_status != PresenceStatus::AtComputer {
             return Err("Неверный статус студента".into());
         }
 
-        if queue.contains(student_id) {
+        if queued.contains(student_id) {
             return Err("Студент уже в очереди".into());
         }
     }
 
     for student_id in &computer.current_students {
-        let student = students
-            .iter_mut()
-            .find(|student| student.id == *student_id)
-            .unwrap();
-
-        student.presence_status = PresenceStatus::Waiting;
+        students[indexes[student_id]].presence_status = PresenceStatus::Waiting;
         queue.push_back(*student_id);
     }
 
