@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use super::ComputerId;
 use serde::{Deserialize, Serialize};
 
@@ -34,21 +36,37 @@ impl RoomLayout {
     }
 
     pub fn add_position(&mut self, position: ComputerPosition) -> Result<(), String> {
-        if self
+        self.add_positions([position])
+    }
+
+    /// O(n + k): занятые id и клетки собираются один раз, при ошибке ничего не добавляется.
+    pub fn add_positions(
+        &mut self,
+        positions: impl IntoIterator<Item = ComputerPosition>,
+    ) -> Result<(), String> {
+        let mut ids: HashSet<ComputerId> = self.positions.iter().map(|p| p.computer_id).collect();
+        let mut cells: HashSet<(u64, u64)> = self
             .positions
             .iter()
-            .any(|p| p.computer_id == position.computer_id)
-        {
-            return Err(String::from(
-                "Расположение этого компьютера уже существует!",
-            ));
+            .map(|p| (p.grid_x, p.grid_y))
+            .collect();
+        let mut added = Vec::new();
+
+        for position in positions {
+            if !ids.insert(position.computer_id) {
+                return Err(String::from(
+                    "Расположение этого компьютера уже существует!",
+                ));
+            }
+
+            if !cells.insert((position.grid_x, position.grid_y)) {
+                return Err(String::from("Эта клетка уже занята другим компьютером!"));
+            }
+
+            added.push(position);
         }
 
-        if self.cell_taken(position.computer_id, position.grid_x, position.grid_y) {
-            return Err(String::from("Эта клетка уже занята другим компьютером!"));
-        }
-
-        self.positions.push(position);
+        self.positions.extend(added);
         Ok(())
     }
 

@@ -1,23 +1,43 @@
+use std::collections::HashSet;
+
 use crate::models::RoomLayout;
 
 pub const GRID_SIZE: u64 = 5;
 
-pub fn next_free_position(layout: &RoomLayout) -> (u64, u64) {
-    let mut grid_y = 0;
+/// Идёт по плотной сетке `(n % GRID_SIZE, n / GRID_SIZE)` только вперёд.
+/// Каждая клетка проверяется один раз, поэтому `k` вызовов стоят O(n + k).
+pub struct FreeCellCursor {
+    occupied: HashSet<(u64, u64)>,
+    cell: u64,
+}
 
-    loop {
-        for grix_x in 0..GRID_SIZE {
-            let occupied = layout
+impl FreeCellCursor {
+    pub fn new(layout: &RoomLayout) -> Self {
+        Self {
+            occupied: layout
                 .positions
                 .iter()
-                .any(|position| position.grid_x == grix_x && position.grid_y == grid_y);
+                .map(|position| (position.grid_x, position.grid_y))
+                .collect(),
+            cell: 0,
+        }
+    }
 
-            if !occupied {
-                return (grix_x, grid_y);
+    pub fn next_free(&mut self) -> (u64, u64) {
+        loop {
+            let cell = (self.cell % GRID_SIZE, self.cell / GRID_SIZE);
+            self.cell += 1;
+
+            if !self.occupied.contains(&cell) {
+                return cell;
             }
         }
-        grid_y += 1;
     }
+}
+
+/// O(n): занятые клетки собираются один раз. O(1) — только если раскладка плотная.
+pub fn next_free_position(layout: &RoomLayout) -> (u64, u64) {
+    FreeCellCursor::new(layout).next_free()
 }
 
 #[cfg(test)]
@@ -101,5 +121,19 @@ mod tests {
         let layout = layout_with(&[(1, 2)]);
 
         assert_eq!(next_free_position(&layout), (0, 0));
+    }
+
+    #[test]
+    fn cursor_never_repeats_a_cell() {
+        let layout = layout_with(&[(1, 0), (2, 0)]);
+        let mut cursor = FreeCellCursor::new(&layout);
+
+        let cells: Vec<(u64, u64)> = (0..8).map(|_| cursor.next_free()).collect();
+
+        let unique: HashSet<(u64, u64)> = cells.iter().copied().collect();
+
+        assert_eq!(unique.len(), cells.len());
+        assert!(!cells.contains(&(1, 0)));
+        assert!(!cells.contains(&(2, 0)));
     }
 }

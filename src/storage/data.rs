@@ -47,29 +47,27 @@ impl AppData {
     }
 
     pub fn normalize_layout(&mut self) -> Result<bool, String> {
-        let computer_ids: Vec<ComputerId> =
-            self.computers.iter().map(|computer| computer.id).collect();
+        let placed: HashSet<ComputerId> = self
+            .room_layout
+            .positions
+            .iter()
+            .map(|position| position.computer_id)
+            .collect();
 
-        let mut changed = false;
+        let mut cursor = layout::FreeCellCursor::new(&self.room_layout);
+        let mut missing = Vec::new();
 
-        for computer_id in computer_ids {
-            let already_placed = self
-                .room_layout
-                .positions
-                .iter()
-                .any(|position| position.computer_id == computer_id);
-
-            if already_placed {
+        for computer in &self.computers {
+            if placed.contains(&computer.id) {
                 continue;
             }
 
-            let (grid_x, grid_y) = layout::next_free_position(&self.room_layout);
-
-            self.room_layout
-                .add_position(ComputerPosition::new(computer_id, grid_x, grid_y))?;
-
-            changed = true;
+            let (grid_x, grid_y) = cursor.next_free();
+            missing.push(ComputerPosition::new(computer.id, grid_x, grid_y));
         }
+
+        let changed = !missing.is_empty();
+        self.room_layout.add_positions(missing)?;
 
         Ok(changed)
     }
