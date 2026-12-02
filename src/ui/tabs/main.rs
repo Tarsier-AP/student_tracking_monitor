@@ -337,7 +337,9 @@ impl ClassroomManager {
                     }
                 });
 
-            let can_seat = self.selected_student.is_some_and(|id| eligible.contains(&id))
+            let can_seat = self
+                .selected_student
+                .is_some_and(|id| eligible.contains(&id))
                 && availability == ComputerAvailability::Online
                 && occupied < max;
 

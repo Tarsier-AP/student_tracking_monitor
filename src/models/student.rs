@@ -25,7 +25,7 @@ impl PresenceStatus {
         match self {
             Self::Absent => "нет",
             Self::Waiting => "в очереди",
-            Self::AtComputer => "за компьютером"
+            Self::AtComputer => "за компьютером",
         }
     }
 }

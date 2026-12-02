@@ -169,7 +169,7 @@ impl ClassroomManager {
             })
             .collect()
     }
-    
+
     fn assign_to(&mut self, computer_id: ComputerId) -> Result<(), String> {
         let Some(student_id) = self.selected_student else {
             return Err(String::from("Студент не выбран"));
@@ -179,8 +179,8 @@ impl ClassroomManager {
             .data
             .students
             .iter_mut()
-            .find(|student| student_id == student_id)
-            .ok_or_else(|| String::from("Компьютер не найден"))?;
+            .find(|student| student.id == student_id)
+            .ok_or_else(|| String::from("Студент не найден"))?;
 
         let target = self
             .data
@@ -339,10 +339,7 @@ impl ClassroomManager {
             self.report(result, "Компьютер добавлен");
         }
     }
-    
-    }
-
-    
+}
 
 impl eframe::App for ClassroomManager {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
