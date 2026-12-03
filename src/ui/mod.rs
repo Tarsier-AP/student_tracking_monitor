@@ -4,10 +4,9 @@ use std::path::PathBuf;
 
 use eframe::egui;
 
-use crate::logic::{assignment, computer, queue};
+use crate::logic::layout;
 use crate::models::{
-    Computer, ComputerId, ComputerPosition, PresenceStatus, Role, Student,
-    StudentId, User,
+    Computer, ComputerId, ComputerPosition, PresenceStatus, Role, Student, StudentId, User,
 };
 use crate::storage::data::AppData;
 use crate::storage::json::save_json;
@@ -69,6 +68,12 @@ impl ClassroomManager {
 
     fn save(&mut self) {
         if let Some(error) = &self.load_error {
+            self.message = Some(format!("Изменения не сохранены: {error}"));
+            self.message_is_error = true;
+            return;
+        }
+
+        if let Err(error) = self.data.validate() {
             self.message = Some(format!("Изменения не сохранены: {error}"));
             self.message_is_error = true;
             return;
@@ -147,52 +152,41 @@ impl ClassroomManager {
     }
 
     fn assign_to(&mut self, computer_id: ComputerId) -> Result<(), String> {
-        self.data
-        .assign(self.selected_student.ok_or("Студент не выбран")?, computer_id)
+        self.data.assign(
+            self.selected_student.ok_or("Студент не выбран")?,
+            computer_id,
+        )
     }
 
     fn enqueue_selected(&mut self) -> Result<(), String> {
         self.data
-        .enqueue(self.selected_student.ok_or("Студент не выбран")?)
+            .enqueue(self.selected_student.ok_or("Студент не выбран")?)
     }
 
     fn unassign_selected(&mut self) -> Result<(), String> {
         self.data
-        .unassign(self.selected_student.ok_or("Студент не выбран")?)
+            .unassign(self.selected_student.ok_or("Студент не выбран")?)
     }
 
     fn unassign(&mut self, student_id: StudentId) -> Result<(), String> {
-        let student = self
-            .data
-            .students
-            .iter_mut()
-            .find(|student| student.id == student_id)
-            .ok_or_else(|| String::from("Студент не найден"))?;
-
-        let computer = self
-            .data
-            .computers
-            .iter_mut()
-            .find(|computer| computer.current_students.contains(&student_id))
-            .ok_or_else(|| String::from("Студент не за компьютером"))?;
-        assignment::unassign_student(student, computer, &mut self.data.queue)
+        self.data.unassign(student_id)
     }
 
     fn dequeue_selected(&mut self) -> Result<(), String> {
         self.data
-        .dequeue(self.selected_student.ok_or("Студент не выбран")?)
+            .dequeue(self.selected_student.ok_or("Студент не выбран")?)
     }
 
     fn toggle_by_id(&mut self, computer_id: ComputerId) -> Result<(), String> {
-        let index = self.data
-        .computers
-        .iter()
-        .position(|computer| computer.id == computer_id)
-        .ok_or("Компьютер не найден")?;
+        let index = self
+            .data
+            .computers
+            .iter()
+            .position(|computer| computer.id == computer_id)
+            .ok_or("Компьютер не найден")?;
 
-    self.data
-    .computers[index]
-    .toggle(&mut self.data.students, &mut self.data.queue)
+        let data = &mut self.data;
+        data.computers[index].toggle(&mut data.students, &mut data.queue)
     }
 
     fn draw_student_form(&mut self, ui: &mut egui::Ui) {

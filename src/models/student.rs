@@ -352,23 +352,23 @@ mod tests {
     fn student_can_change_presence_status() {
         let mut student = create_student();
 
-        student.set_presence_status(PresenceStatus::Waiting);
+        student.join_queue();
 
-        assert_eq!(student.presence_status, PresenceStatus::Waiting);
+        assert_eq!(student.presence_status(), PresenceStatus::Waiting);
     }
 
     #[test]
     fn student_can_change_presence_status_multiple_times() {
         let mut student = create_student();
 
-        student.set_presence_status(PresenceStatus::Waiting);
-        assert_eq!(student.presence_status, PresenceStatus::Waiting);
+        student.join_queue();
+        assert_eq!(student.presence_status(), PresenceStatus::Waiting);
 
-        student.set_presence_status(PresenceStatus::AtComputer);
-        assert_eq!(student.presence_status, PresenceStatus::AtComputer);
+        student.occupy();
+        assert_eq!(student.presence_status(), PresenceStatus::AtComputer);
 
-        student.set_presence_status(PresenceStatus::Absent);
-        assert_eq!(student.presence_status, PresenceStatus::Absent);
+        student.leave();
+        assert_eq!(student.presence_status(), PresenceStatus::Absent);
     }
 
     #[test]

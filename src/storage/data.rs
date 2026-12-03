@@ -116,19 +116,24 @@ impl AppData {
             .collect();
 
         for computer in &self.computers {
-            if computer.max_student() == 0 { ... }
+            if computer.max_student() == 0 {
+                return Err(format!(
+                    "У компьютера {} нулевая вместимость",
+                    computer.id.0
+                ));
+            }
 
-                if computer.students().len() > computer.max_student() {
-                    return Err(format!("У компьютера {} мест меньше, чем студентов", computer.id.0));
-                }
+            if computer.students().len() > computer.max_student() {
+                return Err(format!(
+                    "У компьютера {} мест меньше, чем студентов",
+                    computer.id.0
+                ));
+            }
 
-                for student_id in computer.students() {
-                    if !assigned.insert(*student_id) {
+            for student_id in computer.students() {
+                if !assigned.insert(*student_id) {
                     return Err(format!("Студент {} назначен дважды", student_id.0));
                 }
-
-            for student_id in &computer.current_students {
-                
 
                 match students.get(student_id) {
                     Some(student) if student.presence_status() == PresenceStatus::AtComputer => {}
@@ -182,6 +187,16 @@ impl AppData {
             }
         }
 
+        for student in &self.students {
+            if student.presence_status() == PresenceStatus::Waiting && !queued.contains(&student.id)
+            {
+                return Err(format!(
+                    "Студент {} в статусе Waiting, но не в очереди",
+                    student.id.0
+                ));
+            }
+        }
+
         let mut placed = HashSet::new();
         let mut cells = HashSet::new();
 
@@ -199,24 +214,16 @@ impl AppData {
             }
         }
 
+        Ok(())
     }
-}
-
 
     pub fn student_mut(&mut self, id: StudentId) -> Option<&mut Student> {
-        self.students
-        .iter_mut()
-        .find(|student| student.id == id)
+        self.students.iter_mut().find(|student| student.id == id)
     }
 
-    pub fn computer_mut(&mut self, id: ComputerId) -> Option<&mut Computer> {
-    self.computers
-    .iter_mut()
-    .find(|computer| computer.id == id)
-}
-
-   pub fn student_names(&self) -> HashMap<StudentId, &str> {
-        let users: HashMap<UserId, &str> = self.users
+    pub fn student_names(&self) -> HashMap<StudentId, &str> {
+        let users: HashMap<UserId, &str> = self
+            .users
             .iter()
             .map(|user| (user.id, user.full_name.as_str()))
             .collect();
@@ -233,11 +240,13 @@ impl AppData {
     }
 
     pub fn assign(&mut self, student_id: StudentId, computer_id: ComputerId) -> Result<(), String> {
-        let student = self.students
+        let student = self
+            .students
             .iter()
             .position(|student| student.id == student_id)
             .ok_or("Студент не найден")?;
-        let computer = self.computers
+        let computer = self
+            .computers
             .iter()
             .position(|computer| computer.id == computer_id)
             .ok_or("Компьютер не найден")?;
@@ -250,11 +259,13 @@ impl AppData {
     }
 
     pub fn unassign(&mut self, student_id: StudentId) -> Result<(), String> {
-        let student = self.students
+        let student = self
+            .students
             .iter()
             .position(|student| student.id == student_id)
             .ok_or("Студент не найден")?;
-        let computer = self.computers
+        let computer = self
+            .computers
             .iter()
             .position(|computer| computer.students().contains(&student_id))
             .ok_or("Студент не за компьютером")?;
@@ -267,7 +278,8 @@ impl AppData {
     }
 
     pub fn enqueue(&mut self, student_id: StudentId) -> Result<(), String> {
-        let index = self.students
+        let index = self
+            .students
             .iter()
             .position(|student| student.id == student_id)
             .ok_or("Студент не найден")?;
@@ -276,12 +288,14 @@ impl AppData {
         if student.is_archived() {
             return Err("Студент в архиве".into());
         }
+
         if student.presence_status() == PresenceStatus::AtComputer {
             return Err("Студент за компьютером".into());
         }
 
         queue::enqueue(&mut self.queue, student_id)?;
         self.students[index].join_queue();
+
         Ok(())
     }
 
@@ -293,9 +307,10 @@ impl AppData {
         if let Some(student) = self.student_mut(student_id) {
             student.leave();
         }
+
         Ok(())
     }
-    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -322,7 +337,6 @@ mod tests {
         )
         .unwrap();
 
-        student.set_presence_status(PresenceStatus::AtComputer);
         student
             .set_task(Task {
                 title: "Реализовать авторизацию".into(),
@@ -340,7 +354,7 @@ mod tests {
         )
         .unwrap();
 
-        computer.current_students.push(StudentId::new(10));
+        computer.seat(&mut student).unwrap();
 
         let timestamp = Utc.with_ymd_and_hms(2026, 11, 24, 10, 0, 0).unwrap();
 
@@ -431,9 +445,47 @@ mod tests {
     }
 
     #[test]
-    fn validation_rejects_zero_capacity() {
+    fn assign_seats_student_from_queue() {
         let mut data = sample_data();
-        data.computers[0].max_student = 0;
+        let student = StudentId::new(10);
+
+        data.unassign(student).unwrap();
+        data.assign(student, ComputerId::new(5)).unwrap();
+
+        assert_eq!(data.computers[0].students(), [student]);
+        assert!(data.queue.is_empty());
+        assert_eq!(
+            data.students[0].presence_status(),
+            PresenceStatus::AtComputer
+        );
+    }
+
+    #[test]
+    fn assign_twice_fails_and_keeps_the_seat() {
+        let mut data = sample_data();
+
+        assert!(data.assign(StudentId::new(10), ComputerId::new(5)).is_err());
+        assert_eq!(data.computers[0].students(), [StudentId::new(10)]);
+    }
+
+    #[test]
+    fn dequeue_clears_waiting_status() {
+        let mut data = sample_data();
+        let student = StudentId::new(10);
+
+        data.unassign(student).unwrap();
+        assert_eq!(data.students[0].presence_status(), PresenceStatus::Waiting);
+
+        data.dequeue(student).unwrap();
+        assert_eq!(data.students[0].presence_status(), PresenceStatus::Absent);
+        assert!(data.queue.is_empty());
+    }
+
+    #[test]
+    fn validation_rejects_zero_capacity() {
+        let mut value = serde_json::to_value(sample_data()).unwrap();
+        value["computers"][0]["max_student"] = 0.into();
+        let data: AppData = serde_json::from_value(value).unwrap();
 
         assert!(data.validate().is_err());
     }
@@ -441,9 +493,16 @@ mod tests {
     #[test]
     fn validation_rejects_student_assigned_twice() {
         let mut data = sample_data();
-        let mut second = data.computers[0].clone();
-        second.id = ComputerId::new(6);
-        second.current_students = vec![StudentId::new(10)];
+        let mut second =
+            Computer::new(ComputerId::new(6), "PC-06".into(), "101".into(), 2).unwrap();
+        let mut duplicate = Student::new(
+            StudentId::new(10),
+            UserId::new(1),
+            "ИС-21".into(),
+            Vec::new(),
+        )
+        .unwrap();
+        second.seat(&mut duplicate).unwrap();
         data.computers.push(second);
 
         assert!(data.validate().is_err());
@@ -460,9 +519,7 @@ mod tests {
     #[test]
     fn validation_rejects_overlapping_layout() {
         let mut data = sample_data();
-        let mut second = data.computers[0].clone();
-        second.id = ComputerId::new(6);
-        second.current_students.clear();
+        let second = Computer::new(ComputerId::new(6), "PC-06".into(), "101".into(), 2).unwrap();
         data.computers.push(second);
         data.room_layout
             .positions

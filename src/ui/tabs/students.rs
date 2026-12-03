@@ -11,7 +11,7 @@ impl ClassroomManager {
             return;
         }
 
-        let names = self.student_names();
+        let names = self.data.student_names();
         let selected = self.selected_student;
         let mut clicked = None;
 
@@ -20,7 +20,7 @@ impl ClassroomManager {
             let label = format!(
                 "{name} — {} — {}",
                 student.group,
-                student.presence_status.label()
+                student.presence_status().label()
             );
 
             if ui
