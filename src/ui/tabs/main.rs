@@ -3,9 +3,7 @@ use std::collections::HashMap;
 use eframe::egui;
 
 use crate::logic::layout;
-use crate::models::{
-    Computer, ComputerAvailability, ComputerId, PresenceStatus, Student, StudentId,
-};
+use crate::models::{Computer, ComputerAvailability, ComputerId, Student, StudentId};
 use crate::ui::ClassroomManager;
 
 #[derive(Clone, Copy)]
@@ -19,13 +17,13 @@ enum ComputerState {
 
 impl ComputerState {
     fn of(computer: &Computer) -> Self {
-        let occupied = computer.current_students.len();
+        let occupied = computer.students().len();
 
-        match computer.availability {
+        match computer.availability() {
             ComputerAvailability::Offline => Self::Offline,
             ComputerAvailability::Maintenance => Self::Maintenance,
             ComputerAvailability::Online if occupied == 0 => Self::Free,
-            ComputerAvailability::Online if occupied < computer.max_student => Self::Partial,
+            ComputerAvailability::Online if occupied < computer.max_student() => Self::Partial,
             ComputerAvailability::Online => Self::Full,
         }
     }
@@ -80,7 +78,7 @@ impl<'a> MapView<'a> {
             .map(|student| (student.id, student))
             .collect();
 
-        let names = manager.student_names();
+        let names = manager.data.student_names();
         let mut cells = HashMap::new();
         let mut columns = layout::GRID_SIZE;
         let mut rows = 1;
@@ -90,7 +88,7 @@ impl<'a> MapView<'a> {
                 continue;
             };
 
-            if computer.is_archived {
+            if computer.is_archived() {
                 continue;
             }
 
@@ -127,8 +125,8 @@ impl<'a> MapView<'a> {
             computer.name,
             computer.room,
             state.label(),
-            computer.current_students.len(),
-            computer.max_student
+            computer.students().len(),
+            computer.max_student()
         );
 
         if let Some(code) = &computer.inventory_code {
@@ -139,7 +137,7 @@ impl<'a> MapView<'a> {
             text.push_str(&format!("\nIP {ip}"));
         }
 
-        for student_id in &computer.current_students {
+        for student_id in computer.students() {
             let Some(student) = self.students.get(student_id) else {
                 continue;
             };
@@ -235,7 +233,7 @@ impl ClassroomManager {
                 .data
                 .computers
                 .iter()
-                .any(|computer| computer.id == computer_id && !computer.is_archived);
+                .any(|computer| computer.id == computer_id && !computer.is_archived());
 
             if exists {
                 self.draw_computer_panel(ui, computer_id);
@@ -260,12 +258,12 @@ impl ClassroomManager {
         let name = computer.name.clone();
         let room = computer.room.clone();
         let description = computer.description.clone();
-        let occupied = computer.current_students.len();
-        let max = computer.max_student;
-        let availability = computer.availability;
-        let seated_ids = computer.current_students.clone();
+        let occupied = computer.students().len();
+        let max = computer.max_student();
+        let availability = computer.availability();
+        let seated_ids = computer.students().to_vec();
 
-        let names = self.student_names();
+        let names = self.data.student_names();
 
         let seated: Vec<(StudentId, String)> = seated_ids
             .iter()
@@ -276,11 +274,7 @@ impl ClassroomManager {
             .data
             .students
             .iter()
-            .filter(|student| {
-                !student.is_archived
-                    && student.presence_status != PresenceStatus::AtComputer
-                    && !seated_ids.contains(&student.id)
-            })
+            .filter(|student| computer.can_seat(student).is_ok())
             .map(|student| {
                 (
                     student.id,
@@ -337,9 +331,7 @@ impl ClassroomManager {
 
             let can_seat = eligible
                 .iter()
-                .any(|(id, _)| Some(*id) == self.selected_student)
-                && availability == ComputerAvailability::Online
-                && occupied < max;
+                .any(|(id, _)| Some(*id) == self.selected_student);
 
             if ui
                 .add_enabled(can_seat, egui::Button::new("Посадить"))

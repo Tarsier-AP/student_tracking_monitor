@@ -1,19 +1,15 @@
 use eframe::egui;
 
-use crate::models::{ComputerAvailability, ComputerId, PresenceStatus};
+use crate::models::{ComputerAvailability, ComputerId};
 use crate::ui::ClassroomManager;
 
 impl ClassroomManager {
     pub(crate) fn draw_computers(&mut self, ui: &mut egui::Ui) {
         ui.heading("Компьютеры");
 
-        let selected_ready = self
+        let selected = self
             .selected_student
-            .and_then(|id| self.data.students.iter().find(|student| student.id == id))
-            .map(|student| {
-                !student.is_archived && student.presence_status != PresenceStatus::AtComputer
-            })
-            .unwrap_or(false);
+            .and_then(|id| self.data.students.iter().find(|student| student.id == id));
 
         let computers: Vec<(
             ComputerId,
@@ -22,6 +18,7 @@ impl ClassroomManager {
             usize,
             usize,
             ComputerAvailability,
+            bool,
         )> = self
             .data
             .computers
@@ -31,9 +28,10 @@ impl ClassroomManager {
                     computer.id,
                     computer.name.clone(),
                     computer.room.clone(),
-                    computer.current_students.len(),
-                    computer.max_student,
-                    computer.availability,
+                    computer.students().len(),
+                    computer.max_student(),
+                    computer.availability(),
+                    selected.is_some_and(|student| computer.can_seat(student).is_ok()),
                 )
             })
             .collect();
@@ -43,16 +41,12 @@ impl ClassroomManager {
             return;
         }
 
-        for (id, name, room, occupied, max, availability) in computers {
+        for (id, name, room, occupied, max, availability, can_assign) in computers {
             ui.horizontal(|ui| {
                 ui.label(format!(
                     "{name} ({room}) {occupied}/{max}{}",
                     availability.suffix()
                 ));
-
-                let can_assign = selected_ready
-                    && availability == ComputerAvailability::Online
-                    && occupied < max;
 
                 if ui
                     .add_enabled(can_assign, egui::Button::new("Назначить"))
