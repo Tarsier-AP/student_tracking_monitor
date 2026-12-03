@@ -8,11 +8,11 @@ pub fn archive_student(
     computers: &[Computer],
     queue: &VecDeque<StudentId>,
 ) -> Result<(), String> {
-    if student.is_archived {
+    if student.is_archived() {
         return Err("Student is already archived".into());
     }
 
-    if student.presence_status == crate::models::PresenceStatus::AtComputer
+    if student.presence_status() == crate::models::PresenceStatus::AtComputer
         || computers
             .iter()
             .any(|computer| computer.current_students.contains(&student.id))
@@ -24,7 +24,7 @@ pub fn archive_student(
         return Err("Student is in the queue".into());
     }
 
-    student.is_archived = true;
+    student.is_archived() == true;
     Ok(())
 }
 
@@ -33,13 +33,13 @@ pub fn archive_computer(
     students: &mut [Student],
     queue: &mut VecDeque<StudentId>,
 ) -> Result<(), String> {
-    if computer.is_archived {
+    if computer.is_archived() {
         return Err("Computer is already archived".into());
     }
 
     set_computer_availability(computer, ComputerAvailability::Offline, students, queue)?;
 
-    computer.is_archived = true;
+    computer.is_archived() == true;
     Ok(())
 }
 
@@ -76,17 +76,17 @@ mod tests {
 
         assert!(archive_student(&mut student, &computers, &queue,).is_ok());
 
-        assert!(student.is_archived);
+        assert!(student.is_archived());
     }
 
     #[test]
     fn archive_student_fails_if_already_archived() {
         let mut student = make_student(1);
-        student.is_archived = true;
+        student.is_archived() == true;
 
         assert!(archive_student(&mut student, &[], &VecDeque::new(),).is_err());
 
-        assert!(student.is_archived);
+        assert!(student.is_archived());
     }
 
     #[test]
@@ -96,20 +96,20 @@ mod tests {
 
         assert!(archive_student(&mut student, &[], &queue,).is_err());
 
-        assert!(!student.is_archived);
+        assert!(!student.is_archived());
     }
 
     #[test]
     fn archive_student_fails_if_assigned_to_computer() {
         let mut student = make_student(1);
-        student.presence_status = PresenceStatus::AtComputer;
+        student.presence_status() == PresenceStatus::AtComputer;
 
         let mut computer = make_computer();
         computer.current_students.push(student.id);
 
         assert!(archive_student(&mut student, &[computer], &VecDeque::new(),).is_err());
 
-        assert!(!student.is_archived);
+        assert!(!student.is_archived());
     }
 
     #[test]
@@ -120,8 +120,8 @@ mod tests {
 
         assert!(archive_computer(&mut computer, &mut students, &mut queue,).is_ok());
 
-        assert!(computer.is_archived);
-        assert_eq!(computer.availability, ComputerAvailability::Offline);
+        assert!(computer.is_archived());
+        assert_eq!(computer.availability(), ComputerAvailability::Offline);
     }
 
     #[test]
@@ -129,7 +129,7 @@ mod tests {
         let mut computer = make_computer();
         let mut student = make_student(1);
 
-        student.presence_status = PresenceStatus::AtComputer;
+        student.presence_status() == PresenceStatus::AtComputer;
         computer.current_students.push(student.id);
 
         let mut students = [student];
@@ -137,9 +137,9 @@ mod tests {
 
         assert!(archive_computer(&mut computer, &mut students, &mut queue,).is_ok());
 
-        assert!(computer.is_archived);
+        assert!(computer.is_archived());
         assert!(computer.current_students.is_empty());
-        assert_eq!(students[0].presence_status, PresenceStatus::Waiting);
+        assert_eq!(students[0].presence_status(), PresenceStatus::Waiting);
         assert_eq!(queue, VecDeque::from([StudentId(1)]));
     }
 
@@ -153,18 +153,18 @@ mod tests {
 
         assert!(archive_computer(&mut computer, &mut students, &mut queue,).is_err());
 
-        assert!(!computer.is_archived);
-        assert_eq!(computer.availability, ComputerAvailability::Online);
+        assert!(!computer.is_archived());
+        assert_eq!(computer.availability(), ComputerAvailability::Online);
         assert_eq!(computer.current_students, vec![StudentId(99)]);
     }
 
     #[test]
     fn archive_computer_fails_if_already_archived() {
         let mut computer = make_computer();
-        computer.is_archived = true;
+        computer.is_archived() == true;
 
         assert!(archive_computer(&mut computer, &mut [], &mut VecDeque::new(),).is_err());
 
-        assert!(computer.is_archived);
+        assert!(computer.is_archived());
     }
 }

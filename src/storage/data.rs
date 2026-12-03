@@ -3,7 +3,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::logic::layout;
+use crate::logic::{assignment, layout, queue};
 use crate::models::{
     Computer, ComputerId, ComputerPosition, Note, PresenceStatus, RoomLayout, Student, StudentId,
     User, UserId,
@@ -116,20 +116,22 @@ impl AppData {
             .collect();
 
         for computer in &self.computers {
-            if computer.max_student == 0 {
-                return Err(format!(
-                    "У компьютера {} нулевая вместимость",
-                    computer.id.0
-                ));
-            }
+            if computer.max_student() == 0 { ... }
 
-            for student_id in &computer.current_students {
-                if !assigned.insert(*student_id) {
+                if computer.students().len() > computer.max_student() {
+                    return Err(format!("У компьютера {} мест меньше, чем студентов", computer.id.0));
+                }
+
+                for student_id in computer.students() {
+                    if !assigned.insert(*student_id) {
                     return Err(format!("Студент {} назначен дважды", student_id.0));
                 }
 
+            for student_id in &computer.current_students {
+                
+
                 match students.get(student_id) {
-                    Some(student) if student.presence_status == PresenceStatus::AtComputer => {}
+                    Some(student) if student.presence_status() == PresenceStatus::AtComputer => {}
                     Some(_) => {
                         return Err(format!(
                             "Студент {} на компьютере, но не в статусе AtComputer",
@@ -147,7 +149,7 @@ impl AppData {
         }
 
         for student in &self.students {
-            if student.presence_status == PresenceStatus::AtComputer
+            if student.presence_status() == PresenceStatus::AtComputer
                 && !assigned.contains(&student.id)
             {
                 return Err(format!(
@@ -166,8 +168,8 @@ impl AppData {
 
             match students.get(student_id) {
                 Some(student)
-                    if student.presence_status == PresenceStatus::Waiting
-                        && !student.is_archived => {}
+                    if student.presence_status() == PresenceStatus::Waiting
+                        && !student.is_archived() => {}
                 Some(_) => {
                     return Err(format!(
                         "Студент {} в очереди с неверным статусом",
@@ -197,9 +199,103 @@ impl AppData {
             }
         }
 
-        Ok(())
     }
 }
+
+
+    pub fn student_mut(&mut self, id: StudentId) -> Option<&mut Student> {
+        self.students
+        .iter_mut()
+        .find(|student| student.id == id)
+    }
+
+    pub fn computer_mut(&mut self, id: ComputerId) -> Option<&mut Computer> {
+    self.computers
+    .iter_mut()
+    .find(|computer| computer.id == id)
+}
+
+   pub fn student_names(&self) -> HashMap<StudentId, &str> {
+        let users: HashMap<UserId, &str> = self.users
+            .iter()
+            .map(|user| (user.id, user.full_name.as_str()))
+            .collect();
+
+        self.students
+            .iter()
+            .map(|student| {
+                (
+                    student.id,
+                    users.get(&student.user_id).copied().unwrap_or_default(),
+                )
+            })
+            .collect()
+    }
+
+    pub fn assign(&mut self, student_id: StudentId, computer_id: ComputerId) -> Result<(), String> {
+        let student = self.students
+            .iter()
+            .position(|student| student.id == student_id)
+            .ok_or("Студент не найден")?;
+        let computer = self.computers
+            .iter()
+            .position(|computer| computer.id == computer_id)
+            .ok_or("Компьютер не найден")?;
+
+        assignment::assign_student(
+            &mut self.students[student],
+            &mut self.computers[computer],
+            &mut self.queue,
+        )
+    }
+
+    pub fn unassign(&mut self, student_id: StudentId) -> Result<(), String> {
+        let student = self.students
+            .iter()
+            .position(|student| student.id == student_id)
+            .ok_or("Студент не найден")?;
+        let computer = self.computers
+            .iter()
+            .position(|computer| computer.students().contains(&student_id))
+            .ok_or("Студент не за компьютером")?;
+
+        assignment::unassign_student(
+            &mut self.students[student],
+            &mut self.computers[computer],
+            &mut self.queue,
+        )
+    }
+
+    pub fn enqueue(&mut self, student_id: StudentId) -> Result<(), String> {
+        let index = self.students
+            .iter()
+            .position(|student| student.id == student_id)
+            .ok_or("Студент не найден")?;
+        let student = &self.students[index];
+
+        if student.is_archived() {
+            return Err("Студент в архиве".into());
+        }
+        if student.presence_status() == PresenceStatus::AtComputer {
+            return Err("Студент за компьютером".into());
+        }
+
+        queue::enqueue(&mut self.queue, student_id)?;
+        self.students[index].join_queue();
+        Ok(())
+    }
+
+    pub fn dequeue(&mut self, student_id: StudentId) -> Result<(), String> {
+        if !queue::remove(&mut self.queue, student_id) {
+            return Err("Студента нет в очереди".into());
+        }
+
+        if let Some(student) = self.student_mut(student_id) {
+            student.leave();
+        }
+        Ok(())
+    }
+    }
 
 #[cfg(test)]
 mod tests {

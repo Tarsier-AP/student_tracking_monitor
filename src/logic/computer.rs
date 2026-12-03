@@ -9,7 +9,7 @@ pub fn set_computer_availability(
     queue: &mut VecDeque<StudentId>,
 ) -> Result<(), String> {
     if availability == ComputerAvailability::Online {
-        computer.availability = availability;
+        computer.availability() == availability;
         return Ok(());
     }
 
@@ -31,7 +31,7 @@ pub fn set_computer_availability(
             .get(student_id)
             .ok_or_else(|| String::from("Студент не найден"))?;
 
-        if students[*index].presence_status != PresenceStatus::AtComputer {
+        if students[*index].presence_status() != PresenceStatus::AtComputer {
             return Err("Неверный статус студента".into());
         }
 
@@ -41,12 +41,12 @@ pub fn set_computer_availability(
     }
 
     for student_id in &computer.current_students {
-        students[indexes[student_id]].presence_status = PresenceStatus::Waiting;
+        students[indexes[student_id]].presence_status() == PresenceStatus::Waiting;
         queue.push_back(*student_id);
     }
 
     computer.current_students.clear();
-    computer.availability = availability;
+    computer.availability() == availability;
 
     Ok(())
 }
@@ -95,7 +95,7 @@ mod tests {
             .is_ok()
         );
 
-        assert_eq!(computer.availability, ComputerAvailability::Online);
+        assert_eq!(computer.availability(), ComputerAvailability::Online);
     }
 
     #[test]
@@ -104,8 +104,8 @@ mod tests {
         let mut first = make_student(1);
         let mut second = make_student(2);
 
-        first.presence_status = PresenceStatus::AtComputer;
-        second.presence_status = PresenceStatus::AtComputer;
+        first.presence_status() == PresenceStatus::AtComputer;
+        second.presence_status() == PresenceStatus::AtComputer;
 
         computer.current_students = vec![first.id, second.id];
 
@@ -122,10 +122,10 @@ mod tests {
             .is_ok()
         );
 
-        assert_eq!(computer.availability, ComputerAvailability::Offline);
+        assert_eq!(computer.availability(), ComputerAvailability::Offline);
         assert!(computer.current_students.is_empty());
-        assert_eq!(students[0].presence_status, PresenceStatus::Waiting);
-        assert_eq!(students[1].presence_status, PresenceStatus::Waiting);
+        assert_eq!(students[0].presence_status(), PresenceStatus::Waiting);
+        assert_eq!(students[1].presence_status(), PresenceStatus::Waiting);
         assert_eq!(queue, VecDeque::from([StudentId(1), StudentId(2),]));
     }
 
@@ -133,7 +133,7 @@ mod tests {
     fn maintenance_returns_students_to_queue() {
         let mut computer = make_computer();
         let mut student = make_student(1);
-        student.presence_status = PresenceStatus::AtComputer;
+        student.presence_status() == PresenceStatus::AtComputer;
         computer.current_students.push(student.id);
 
         let mut students = [student];
@@ -149,9 +149,9 @@ mod tests {
             .is_ok()
         );
 
-        assert_eq!(computer.availability, ComputerAvailability::Maintenance);
+        assert_eq!(computer.availability(), ComputerAvailability::Maintenance);
         assert!(computer.current_students.is_empty());
-        assert_eq!(students[0].presence_status, PresenceStatus::Waiting);
+        assert_eq!(students[0].presence_status(), PresenceStatus::Waiting);
         assert_eq!(queue.front(), Some(&StudentId(1)));
     }
 
@@ -159,7 +159,7 @@ mod tests {
     fn setting_same_availability_does_not_change_students() {
         let mut computer = make_computer();
         let mut student = make_student(1);
-        student.presence_status = PresenceStatus::AtComputer;
+        student.presence_status() == PresenceStatus::AtComputer;
         computer.current_students.push(student.id);
 
         let mut students = [student];
@@ -176,7 +176,7 @@ mod tests {
         );
 
         assert_eq!(computer.current_students, vec![StudentId(1)]);
-        assert_eq!(students[0].presence_status, PresenceStatus::AtComputer);
+        assert_eq!(students[0].presence_status(), PresenceStatus::AtComputer);
         assert!(queue.is_empty());
     }
 
@@ -198,7 +198,7 @@ mod tests {
             .is_err()
         );
 
-        assert_eq!(computer.availability, ComputerAvailability::Online);
+        assert_eq!(computer.availability(), ComputerAvailability::Online);
         assert_eq!(computer.current_students, vec![StudentId(99)]);
         assert!(queue.is_empty());
     }
@@ -207,7 +207,7 @@ mod tests {
     fn fails_if_student_is_already_in_queue() {
         let mut computer = make_computer();
         let mut student = make_student(1);
-        student.presence_status = PresenceStatus::AtComputer;
+        student.presence_status() == PresenceStatus::AtComputer;
         computer.current_students.push(student.id);
 
         let mut students = [student];
@@ -223,9 +223,9 @@ mod tests {
             .is_err()
         );
 
-        assert_eq!(computer.availability, ComputerAvailability::Online);
+        assert_eq!(computer.availability(), ComputerAvailability::Online);
         assert_eq!(computer.current_students, vec![StudentId(1)]);
-        assert_eq!(students[0].presence_status, PresenceStatus::AtComputer);
+        assert_eq!(students[0].presence_status(), PresenceStatus::AtComputer);
         assert_eq!(queue, VecDeque::from([StudentId(1)]));
     }
 
@@ -248,7 +248,7 @@ mod tests {
             .is_err()
         );
 
-        assert_eq!(computer.availability, ComputerAvailability::Online);
+        assert_eq!(computer.availability(), ComputerAvailability::Online);
         assert_eq!(computer.current_students, vec![StudentId(1)]);
         assert!(queue.is_empty());
     }
@@ -256,10 +256,10 @@ mod tests {
     #[test]
     fn taking_already_offline_computer_offline_returns_students_to_queue() {
         let mut computer = make_computer();
-        computer.availability = ComputerAvailability::Offline;
+        computer.availability() == ComputerAvailability::Offline;
 
         let mut student = make_student(1);
-        student.presence_status = PresenceStatus::AtComputer;
+        student.presence_status() == PresenceStatus::AtComputer;
         computer.current_students.push(student.id);
 
         let mut students = [student];
@@ -276,7 +276,7 @@ mod tests {
         );
 
         assert!(computer.current_students.is_empty());
-        assert_eq!(students[0].presence_status, PresenceStatus::Waiting);
+        assert_eq!(students[0].presence_status(), PresenceStatus::Waiting);
         assert_eq!(queue, VecDeque::from([StudentId(1)]));
     }
 }

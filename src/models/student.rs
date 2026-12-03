@@ -53,12 +53,12 @@ pub struct Student {
     pub id: StudentId,
     pub user_id: UserId,
     pub group: String,
-    pub presence_status: PresenceStatus,
+    presence_status: PresenceStatus,
     pub task: Option<Task>,
     pub repositories: Vec<Url>,
     pub last_visit: Option<DateTime<Utc>>,
     pub last_exit: Option<DateTime<Utc>>,
-    pub is_archived: bool,
+    is_archived: bool,
 }
 
 impl Student {
@@ -98,8 +98,24 @@ impl Student {
         Ok(())
     }
 
-    pub fn set_presence_status(&mut self, presence_status: PresenceStatus) {
-        self.presence_status = presence_status;
+    pub fn presence_status(&self) -> PresenceStatus {
+        self.presence_status
+    }
+
+    pub fn is_archived(&self) -> bool {
+        self.is_archived
+    }
+
+    pub fn occupy(&mut self) {
+        self.presence_status = PresenceStatus::AtComputer;
+    }
+
+    pub fn join_queue(&mut self) {
+        self.presence_status = PresenceStatus::Waiting;
+    }
+
+    pub fn leave(&mut self) {
+        self.presence_status = PresenceStatus::Absent;
     }
 
     pub fn set_task(&mut self, task: Task) -> Result<(), String> {

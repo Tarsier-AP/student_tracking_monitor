@@ -1,4 +1,9 @@
-use super::StudentId;
+use std::collections::{HashMap, HashSet, VecDeque};
+
+use crate::models::{PresenceStatus::AtComputer, student};
+
+use super::{PresenceStatus, Student, StudentId};
+use eframe::wgpu::wgc::device::queue;
 use serde::{Deserialize, Serialize};
 
 id_type!(ComputerId);
@@ -29,10 +34,10 @@ pub struct Computer {
     pub mac: Option<String>,
     pub ip: Option<String>,
     pub room: String,
-    pub availability: ComputerAvailability,
-    pub max_student: usize,
+    availability: ComputerAvailability,
+    max_student: usize,
     pub current_students: Vec<StudentId>,
-    pub is_archived: bool,
+    is_archived: bool,
 }
 
 impl Computer {
@@ -119,13 +124,12 @@ impl Computer {
         self.ip = None;
     }
 
-    pub fn set_availability(&mut self, availability: ComputerAvailability) {
-        self.availability = availability;
-    }
-
     pub fn set_max_student(&mut self, max_student: usize) -> Result<(), String> {
         if max_student == 0 {
             return Err(String::from("Вместимость должна быть больше нуля!"));
+        }
+        if max_student < self.current_students.len() {
+            return Err(String::from("Вместимость меньше числа сидящих студетов!"));
         }
 
         self.max_student = max_student;
@@ -139,6 +143,112 @@ impl Computer {
     pub fn restore(&mut self) {
         self.is_archived = false;
     }
+
+    pub fn availability(&self) -> ComputerAvailability {
+        self.availability
+    }
+
+    pub fn max_student(&self) -> usize {
+        self.max_student
+    }
+
+    pub fn students(&self) -> &[StudentId] {
+        &self.current_students
+    }
+
+    pub fn is_archived(&self) -> bool {
+        self.is_archived
+    }
+
+    pub fn can_seat(&self, student: &Student) -> Result<(), String> {
+        if student.is_archived() {
+            return Err("Студент в архиве".into());
+        }
+        if student.presence_status() == PresenceStatus::AtComputer 
+        || self.current_students.contains(&student.id)
+        {
+            return Err("Студент уже за компьютером".into());
+        }
+        if self.is_archived {
+            return Err("Компьютер в архиве".into());
+        }
+        if self.availability != ComputerAvailability::Online {
+            return Err("Компьютер выключен".into());
+        }
+        if self.current_students.len() >= self.max_student {
+            return Err("Нет свободных мест".into());
+        }
+        Ok(())
+    }
+
+    pub fn seat(&mut self, student: &mut Student) -> Result<(), String> {
+        self.can_seat(student)?;
+        self.current_students.push(student.id);
+        student.occupy();
+        Ok(())
+    }
+
+    pub fn release(&mut self, student: &mut Student) -> bool {
+        let Some(index) = self
+        .current_students
+        .iter()
+        .position(|id| *id == student.id) else {
+            return false;
+        };
+        self.current_students.remove(index);
+        true
+    }
+
+    pub fn toggle(
+        &mut self,
+        students: &mut [Student],
+        queue: &mut VecDeque<StudentId>,
+    ) -> Result<(), String> {
+        if self.availability == ComputerAvailability::Offline {
+            self.take_offline(students, queue)
+        } else {
+            self.availability = ComputerAvailability::Online;
+            Ok(())
+        }
+    }
+
+    fn take_offline(
+        &mut self,
+        students: &mut [Student],
+        queue: &mut VecDeque<StudentId>,
+    ) -> Result<(), String> {
+        let indexes: HashMap<StudentId, usize> = students
+        .iter()
+        .enumerate()
+        .map(|(index, student)| (student.id, index))
+        .collect();
+
+    let queued: HashSet<StudentId> = queue.iter().copied().collect();
+
+        for student_id in &self.current_students {
+            let index = *indexes
+            .get(student_id)
+            .ok_or("Студент не найден")?;
+
+            if students[index].presence_status() != PresenceStatus::AtComputer {
+                return Err("Неверный статус студента".into());
+            }
+            if queued.contains(student_id) {
+                return Err("Студент уже в очереди".into());
+            }
+        }
+
+        for student_id in &self.current_students {
+            students[indexes[student_id]].join_queue();
+            queue.push_back(*student_id);
+        }
+
+        self.current_students.clear();
+        self.availability = ComputerAvailability::Offline;
+        Ok(())
+    }
+
+
 }
 
 #[cfg(test)]
@@ -406,7 +516,7 @@ mod tests {
     fn computer_can_change_availability() {
         let mut computer = create_computer();
 
-        computer.set_availability(ComputerAvailability::Offline);
+        computer.set_availability()(ComputerAvailability::Offline);
         assert_eq!(computer.availability, ComputerAvailability::Offline);
 
         computer.set_availability(ComputerAvailability::Maintenance);

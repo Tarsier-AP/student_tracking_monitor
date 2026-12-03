@@ -1,14 +1,13 @@
 mod tabs;
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 
 use eframe::egui;
 
-use crate::logic::{assignment, computer, layout, queue};
+use crate::logic::{assignment, computer, queue};
 use crate::models::{
-    Computer, ComputerAvailability, ComputerId, ComputerPosition, PresenceStatus, Role, Student,
-    StudentId, User, UserId,
+    Computer, ComputerId, ComputerPosition, PresenceStatus, Role, Student,
+    StudentId, User,
 };
 use crate::storage::data::AppData;
 use crate::storage::json::save_json;
@@ -147,81 +146,19 @@ impl ClassroomManager {
         Ok(())
     }
 
-    fn student_names(&self) -> HashMap<StudentId, &str> {
-        let users: HashMap<UserId, &str> = self
-            .data
-            .users
-            .iter()
-            .map(|user| (user.id, user.full_name.as_str()))
-            .collect();
-
-        self.data
-            .students
-            .iter()
-            .map(|student| {
-                (
-                    student.id,
-                    users.get(&student.user_id).copied().unwrap_or_default(),
-                )
-            })
-            .collect()
-    }
-
     fn assign_to(&mut self, computer_id: ComputerId) -> Result<(), String> {
-        let Some(student_id) = self.selected_student else {
-            return Err(String::from("Студент не выбран"));
-        };
-
-        let student = self
-            .data
-            .students
-            .iter_mut()
-            .find(|student| student.id == student_id)
-            .ok_or_else(|| String::from("Студент не найден"))?;
-
-        let target = self
-            .data
-            .computers
-            .iter_mut()
-            .find(|computer| computer.id == computer_id)
-            .ok_or_else(|| String::from("Компьютер не найден"))?;
-
-        assignment::assign_student(student, target, &mut self.data.queue)
+        self.data
+        .assign(self.selected_student.ok_or("Студент не выбран")?, computer_id)
     }
 
     fn enqueue_selected(&mut self) -> Result<(), String> {
-        let Some(id) = self.selected_student else {
-            return Err(String::from("Студент не выбран"));
-        };
-
-        let student = self
-            .data
-            .students
-            .iter_mut()
-            .find(|student| student.id == id)
-            .ok_or_else(|| String::from("Студент не найден"))?;
-
-        if student.is_archived {
-            return Err(String::from("Студент в архиве"));
-        }
-
-        if student.presence_status == PresenceStatus::AtComputer {
-            return Err(String::from("Студент за компьютером"));
-        }
-
-        queue::enqueue(&mut self.data.queue, id)?;
-
-        student.presence_status = PresenceStatus::Waiting;
-
-        Ok(())
+        self.data
+        .enqueue(self.selected_student.ok_or("Студент не выбран")?)
     }
 
     fn unassign_selected(&mut self) -> Result<(), String> {
-        let Some(student_id) = self.selected_student else {
-            return Err(String::from("Студент не выбран"));
-        };
-
-        self.unassign(student_id)
+        self.data
+        .unassign(self.selected_student.ok_or("Студент не выбран")?)
     }
 
     fn unassign(&mut self, student_id: StudentId) -> Result<(), String> {
@@ -242,54 +179,20 @@ impl ClassroomManager {
     }
 
     fn dequeue_selected(&mut self) -> Result<(), String> {
-        let Some(id) = self.selected_student else {
-            return Err(String::from("Студент не выбран"));
-        };
-
-        if !queue::remove(&mut self.data.queue, id) {
-            return Err(String::from("Студента нет в очереди"));
-        }
-
-        if let Some(student) = self
-            .data
-            .students
-            .iter_mut()
-            .find(|student| student.id == id)
-        {
-            student.presence_status = PresenceStatus::Absent;
-        }
-
-        Ok(())
+        self.data
+        .dequeue(self.selected_student.ok_or("Студент не выбран")?)
     }
 
     fn toggle_by_id(&mut self, computer_id: ComputerId) -> Result<(), String> {
-        let availability = self
-            .data
-            .computers
-            .iter()
-            .find(|computer| computer.id == computer_id)
-            .map(|computer| {
-                if computer.availability == ComputerAvailability::Online {
-                    ComputerAvailability::Offline
-                } else {
-                    ComputerAvailability::Online
-                }
-            })
-            .ok_or_else(|| String::from("Компьютер не найден"))?;
+        let index = self.data
+        .computers
+        .iter()
+        .position(|computer| computer.id == computer_id)
+        .ok_or("Компьютер не найден")?;
 
-        let target = self
-            .data
-            .computers
-            .iter_mut()
-            .find(|computer| computer.id == computer_id)
-            .ok_or_else(|| String::from("Компьютер не найден"))?;
-
-        computer::set_computer_availability(
-            target,
-            availability,
-            &mut self.data.students,
-            &mut self.data.queue,
-        )
+    self.data
+    .computers[index]
+    .toggle(&mut self.data.students, &mut self.data.queue)
     }
 
     fn draw_student_form(&mut self, ui: &mut egui::Ui) {
@@ -393,14 +296,14 @@ impl eframe::App for ClassroomManager {
 
                 let can_enqueue = selected_student
                     .map(|student| {
-                        !student.is_archived
-                            && student.presence_status != PresenceStatus::AtComputer
+                        !student.is_archived()
+                            && student.presence_status() != PresenceStatus::AtComputer
                             && !self.data.queue.contains(&student.id)
                     })
                     .unwrap_or(false);
 
                 let can_unassign = selected_student
-                    .map(|student| student.presence_status == PresenceStatus::AtComputer)
+                    .map(|student| student.presence_status() == PresenceStatus::AtComputer)
                     .unwrap_or(false);
 
                 let can_dequeue = self
