@@ -103,51 +103,21 @@ impl ClassroomManager {
     }
 
     fn add_student(&mut self) -> Result<(), String> {
-        let name = self.name.trim().to_owned();
-        let group = self.group.trim().to_owned();
-
-        if name.is_empty() || group.is_empty() {
-            return Err(String::from("ФИО и группа не могут быть пустыми"));
-        }
-
-        let user_id = self.data.new_user_id();
-        let student_id = self.data.new_student_id();
-
-        let user = User::new(user_id, name, Role::Student)?;
-        let student = Student::new(student_id, user_id, group, Vec::new())?;
-
-        self.data.users.push(user);
-        self.data.students.push(student);
-
+        self.data.add_student(self.name.clone(), self.group.clone())?;
         self.name.clear();
         self.group.clear();
-
         Ok(())
     }
 
     fn add_computer(&mut self) -> Result<(), String> {
-        let computer_name = self.computer_name.trim().to_owned();
-        let computer_room = self.computer_room.trim().to_owned();
-
-        if computer_name.is_empty() || computer_room.is_empty() {
-            return Err(String::from(
-                "Имя компьютера и номер аудитории не могут быть пустыми",
-            ));
-        }
-
-        let (grid_x, grid_y) = layout::next_free_position(&self.data.room_layout);
-        let computer_id = self.data.new_computer_id();
-        let computer = Computer::new(computer_id, computer_name, computer_room, self.seats)?;
-
-        self.data
-            .room_layout
-            .add_position(ComputerPosition::new(computer_id, grid_x, grid_y))?;
-        self.data.computers.push(computer);
-
+        self.data.add_computer(
+            self.computer_name.clone(), 
+            self.computer_room.clone(), 
+            self.seats
+        )?;
         self.computer_name.clear();
         self.computer_room.clear();
         self.seats = 1;
-
         Ok(())
     }
 

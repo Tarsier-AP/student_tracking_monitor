@@ -5,8 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::logic::{assignment, layout, queue};
 use crate::models::{
-    Computer, ComputerId, ComputerPosition, Note, PresenceStatus, RoomLayout, Student, StudentId,
-    User, UserId,
+    Computer, ComputerId, ComputerPosition, Note, PresenceStatus, Role, RoomLayout, Student, StudentId, User, UserId,
 };
 use crate::storage::json::load_json_or_default;
 
@@ -310,6 +309,37 @@ impl AppData {
 
         Ok(())
     }
+
+    pub fn add_student(&mut self, full_name: String, group: String) -> Result<StudentId, String> {
+        let user_id = self.new_user_id();
+        let student_id = self.new_student_id();
+        let user = User::new(user_id, full_name.trim().to_owned(), Role::Student)?;
+        let student = Student::new(student_id, user_id, group.trim().to_owned(), Vec::new())?;
+        self.users.push(user);
+        self.students.push(student);
+        Ok(student_id)
+    }
+
+    pub fn add_computer(&mut self, name: String, room: String, seats: usize) -> Result<ComputerId, String> {
+        let id = self.new_computer_id();
+        let computer = Computer::new(id, name.trim().to_owned(), room.trim().to_owned(), seats)?;
+        let (grid_x, grid_y) = layout::next_free_position(&self.room_layout);
+        self.room_layout.add_position(ComputerPosition::new(id, grid_x, grid_y))?;
+        self.computers.push(computer);
+        Ok(id)
+    }
+
+    pub fn toggle_computer(&mut self, id: ComputerId) -> Result<(), String> {
+        let index = self
+            .computers
+            .iter()
+            .position(|c| c.id == id)
+            .ok_or_else(|| "Компьютер не найден".to_string())?;
+        self.computers[index].toggle(&mut self.students, &mut self.queue)
+    }
+
+
+
 }
 
 #[cfg(test)]
