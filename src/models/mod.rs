@@ -7,10 +7,6 @@ macro_rules! id_type {
             pub fn new(value: u64) -> Self {
                 Self(value)
             }
-
-            pub fn value(self) -> u64 {
-                self.0
-            }
         }
     };
 }
@@ -23,10 +19,10 @@ pub mod user;
 
 pub use computer::{Computer, ComputerAvailability, ComputerId};
 
-pub use note::{MessageId, Note};
+pub use note::Note;
 
 pub use room_layout::{ComputerPosition, RoomLayout};
 
-pub use student::{PresenceStatus, Student, StudentId, Task, TaskStatus};
+pub use student::{PresenceStatus, Student, StudentId};
 
 pub use user::{Role, User, UserId};

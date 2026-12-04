@@ -278,15 +278,9 @@ mod tests {
     }
 
     #[test]
-    fn computer_id_value_returns_value() {
-        let id = ComputerId::new(42);
-        assert_eq!(id.value(), 42);
-    }
-
-    #[test]
     fn computer_id_supports_zero() {
         let id = ComputerId::new(0);
-        assert_eq!(id.value(), 0);
+        assert_eq!(id.0, 0);
     }
 
     #[test]
