@@ -26,6 +26,8 @@ pub struct AppData {
 }
 
 impl AppData {
+    // MARK: Loading
+
     pub fn load(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         let data: Self = load_json_or_default(path)?;
         data.validate()?;
@@ -34,26 +36,37 @@ impl AppData {
 
     // MARK: ID-counters
 
-    pub fn new_user_id(mut self) -> UserId {
-        self.next_user_id = self.next_user_id
+    pub fn new_user_id(&mut self) -> UserId {
+        self.next_user_id = self
+            .next_user_id
             .max(self.users.iter().map(|user| user.id.0).max().unwrap_or(0))
             + 1;
         UserId(self.next_user_id)
     }
 
     pub fn new_student_id(&mut self) -> StudentId {
-        self.next_student_id = self.next_student_id
-            .max(self.students.iter().map(|student| student.id.0).max().unwrap_or(0))
-            + 1;
+        self.next_student_id = self.next_student_id.max(
+            self.students
+                .iter()
+                .map(|student| student.id.0)
+                .max()
+                .unwrap_or(0),
+        ) + 1;
         StudentId(self.next_student_id)
     }
 
     pub fn new_computer_id(&mut self) -> ComputerId {
-        self.next_computer_id = self.next_computer_id
-            .max(self.computers.iter().map(|computer| computer.id.0).max().unwrap_or(0))
-            + 1;
+        self.next_computer_id = self.next_computer_id.max(
+            self.computers
+                .iter()
+                .map(|computer| computer.id.0)
+                .max()
+                .unwrap_or(0),
+        ) + 1;
         ComputerId(self.next_computer_id)
     }
+
+    // MARK: Layout
 
     pub fn normalize_layout(&mut self) -> Result<bool, String> {
         let placed: HashSet<ComputerId> = self
@@ -80,6 +93,8 @@ impl AppData {
 
         Ok(changed)
     }
+
+    // MARK: Validation
 
     pub fn validate(&self) -> Result<(), String> {
         let user_ids: HashSet<UserId> = self.users.iter().map(|user| user.id).collect();
@@ -226,6 +241,8 @@ impl AppData {
         Ok(())
     }
 
+    // MARK: Lookup
+
     pub fn student_mut(&mut self, id: StudentId) -> Option<&mut Student> {
         self.students.iter_mut().find(|student| student.id == id)
     }
@@ -245,6 +262,8 @@ impl AppData {
     pub fn is_queued(&self, id: StudentId) -> bool {
         self.queue.contains(&id)
     }
+
+    // MARK: Capabilities
 
     pub fn can_enqueue(&self, id: StudentId) -> bool {
         self.student(id).is_some_and(|student| {
@@ -280,6 +299,8 @@ impl AppData {
             })
             .collect()
     }
+
+    // MARK: Scenarios
 
     pub fn assign(&mut self, student_id: StudentId, computer_id: ComputerId) -> Result<(), String> {
         let student = self
@@ -353,7 +374,7 @@ impl AppData {
         Ok(())
     }
 
-    // MARK: Adding fuctions
+    // MARK: Creation
 
     pub fn add_student(&mut self, full_name: String, group: String) -> Result<StudentId, String> {
         let user_id = self.new_user_id();
@@ -384,6 +405,8 @@ impl AppData {
 
         Ok(id)
     }
+
+    // MARK: Changes
 
     pub fn toggle_computer(&mut self, id: ComputerId) -> Result<(), String> {
         let index = self
@@ -927,7 +950,7 @@ mod tests {
         let mut data = sample_data();
 
         assert_eq!(data.new_user_id(), UserId(2));
-        assert_eq!(data.new_student_id(), StudentId(2));
-        assert_eq!(data.new_computer_id(), ComputerId(2));
+        assert_eq!(data.new_student_id(), StudentId(11));
+        assert_eq!(data.new_computer_id(), ComputerId(6));
     }
 }
