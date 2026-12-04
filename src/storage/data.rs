@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::logic::{assignment, layout, queue};
 use crate::models::{
-    Computer, ComputerId, ComputerPosition, Note, PresenceStatus, Role, RoomLayout, Student, StudentId, User, UserId,
+    Computer, ComputerId, ComputerPosition, Note, PresenceStatus, Role, RoomLayout, Student,
+    StudentId, User, UserId,
 };
 
 use crate::storage::json::load_json_or_default;
@@ -31,18 +32,26 @@ impl AppData {
         Ok(data)
     }
 
-    pub fn new_user_id(&mut self) -> UserId {
-        self.next_user_id += 1;
+    // MARK: ID-counters
+
+    pub fn new_user_id(mut self) -> UserId {
+        self.next_user_id = self.next_user_id
+            .max(self.users.iter().map(|user| user.id.0).max().unwrap_or(0))
+            + 1;
         UserId(self.next_user_id)
     }
 
     pub fn new_student_id(&mut self) -> StudentId {
-        self.next_student_id += 1;
+        self.next_student_id = self.next_student_id
+            .max(self.students.iter().map(|student| student.id.0).max().unwrap_or(0))
+            + 1;
         StudentId(self.next_student_id)
     }
 
     pub fn new_computer_id(&mut self) -> ComputerId {
-        self.next_computer_id += 1;
+        self.next_computer_id = self.next_computer_id
+            .max(self.computers.iter().map(|computer| computer.id.0).max().unwrap_or(0))
+            + 1;
         ComputerId(self.next_computer_id)
     }
 
@@ -240,14 +249,14 @@ impl AppData {
     pub fn can_enqueue(&self, id: StudentId) -> bool {
         self.student(id).is_some_and(|student| {
             !student.is_archived()
-            && student.presence_status() != PresenceStatus::AtComputer
-            && !self.is_queued(id)
+                && student.presence_status() != PresenceStatus::AtComputer
+                && !self.is_queued(id)
         })
     }
 
     pub fn can_unassign(&self, id: StudentId) -> bool {
         self.student(id)
-        .is_some_and(|student| student.presence_status() == PresenceStatus::AtComputer)
+            .is_some_and(|student| student.presence_status() == PresenceStatus::AtComputer)
     }
 
     pub fn can_dequeue(&self, id: StudentId) -> bool {
@@ -344,6 +353,8 @@ impl AppData {
         Ok(())
     }
 
+    // MARK: Adding fuctions
+
     pub fn add_student(&mut self, full_name: String, group: String) -> Result<StudentId, String> {
         let user_id = self.new_user_id();
         let student_id = self.new_student_id();
@@ -426,6 +437,8 @@ impl AppData {
         Ok(())
     }
 }
+
+// MARK: Tests
 
 #[cfg(test)]
 mod tests {
@@ -857,18 +870,28 @@ mod tests {
     fn update_student_rejects_unknown_id() {
         let mut data = sample_data();
 
-        assert!(data
-            .update_student(StudentId::new(99), String::from("Пётр"), String::from("ИС-22"))
-            .is_err());
+        assert!(
+            data.update_student(
+                StudentId::new(99),
+                String::from("Пётр"),
+                String::from("ИС-22")
+            )
+            .is_err()
+        );
     }
 
     #[test]
     fn update_student_is_atomic_on_empty_group() {
         let mut data = sample_data();
 
-        assert!(data
-            .update_student(StudentId::new(10), String::from("Пётр Петров"), String::new())
-            .is_err());
+        assert!(
+            data.update_student(
+                StudentId::new(10),
+                String::from("Пётр Петров"),
+                String::new()
+            )
+            .is_err()
+        );
 
         assert_eq!(data.users[0].full_name, "Иван Иванов");
         assert_eq!(data.students[0].group, "ИС-21");
@@ -897,5 +920,14 @@ mod tests {
 
         assert!(!data.can_enqueue(StudentId::new(99)));
         assert!(!data.can_unassign(StudentId::new(99)));
+    }
+
+    #[test]
+    fn new_ids_skip_existing_max() {
+        let mut data = sample_data();
+
+        assert_eq!(data.new_user_id(), UserId(2));
+        assert_eq!(data.new_student_id(), StudentId(2));
+        assert_eq!(data.new_computer_id(), ComputerId(2));
     }
 }

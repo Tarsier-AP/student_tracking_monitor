@@ -22,7 +22,6 @@ struct StudentEdit {
     group: String,
 }
 
-
 pub struct ClassroomManager {
     data: AppData,
     path: PathBuf,
@@ -315,7 +314,6 @@ impl ClassroomManager {
     }
 }
 
-
 impl eframe::App for ClassroomManager {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         egui::Panel::top("tabs").show(ui, |ui| {
@@ -365,9 +363,9 @@ impl eframe::App for ClassroomManager {
 
         egui::CentralPanel::default().show(ui, |ui| {
             let selected = self.selected_student;
-                let can_enqueue = selected.is_some_and(|id| self.data.can_enqueue(id));
-                let can_unassign = selected.is_some_and(|id| self.data.can_unassign(id));
-                let can_dequeue = selected.is_some_and(|id| self.data.can_dequeue(id));
+            let can_enqueue = selected.is_some_and(|id| self.data.can_enqueue(id));
+            let can_unassign = selected.is_some_and(|id| self.data.can_unassign(id));
+            let can_dequeue = selected.is_some_and(|id| self.data.can_dequeue(id));
 
             if matches!(self.tab, Tab::Students | Tab::Queue) {
                 ui.horizontal(|ui| {
