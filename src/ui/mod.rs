@@ -9,6 +9,13 @@ use crate::storage::data::AppData;
 use crate::storage::json::save_json;
 use tabs::Tab;
 
+struct ComputerEdit {
+    id: ComputerId,
+    name: String,
+    room: String,
+    seats: usize,
+}
+
 pub struct ClassroomManager {
     data: AppData,
     path: PathBuf,
@@ -23,6 +30,7 @@ pub struct ClassroomManager {
     tab: Tab,
     message: Option<String>,
     message_is_error: bool,
+    computer_edit: Option<ComputerEdit>,
 }
 
 impl ClassroomManager {
@@ -60,6 +68,7 @@ impl ClassroomManager {
             message: None,
             message_is_error: false,
             selected_computer: None,
+            computer_edit: None,
         }
     }
 
@@ -191,6 +200,63 @@ impl ClassroomManager {
         {
             let result = self.add_computer();
             self.report(result, "Компьютер добавлен");
+        }
+    }
+
+    fn start_computer_edit(&mut self, id: ComputerId, name: String, room: String, seats: usize) {
+        self.computer_edit = Some(ComputerEdit {
+            id,
+            name,
+            room,
+            seats,
+        });
+    }
+
+    fn draw_computer_edit(&mut self, ui: &mut egui::Ui) {
+        let Some(mut edit) = self.computer_edit.take() else {
+            return;
+        };
+
+        ui.horizontal(|ui| {
+            ui.label("Имя");
+            ui.text_edit_singleline(&mut edit.name);
+        });
+        ui.horizontal(|ui| {
+            ui.label("Аудитория");
+            ui.text_edit_singleline(&mut edit.room);
+        });
+        ui.horizontal(|ui| {
+            ui.label("Мест");
+            ui.add(egui::DragValue::new(&mut edit.seats).range(1..=99));
+        });
+
+        let mut save = false;
+        let mut cancel = false;
+
+        ui.horizontal(|ui| {
+            save = ui.button("Сохранить").clicked();
+            cancel = ui.button("Отмена").clicked();
+        });
+
+        if cancel {
+            return;
+        }
+
+        if save {
+            let result = self.data.update_computer(
+                edit.id,
+                edit.name.clone(),
+                edit.room.clone(),
+                edit.seats,
+            );
+
+            if result.is_err() {
+                self.computer_edit = Some(edit);
+            }
+
+            self.report(result, "Компьютер обновлён");
+        } else {
+            self.computer_edit = Some(edit);
         }
     }
 }

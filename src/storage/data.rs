@@ -230,6 +230,10 @@ impl AppData {
         self.computers.iter().find(|computer| computer.id == id)
     }
 
+    pub fn computer_mut(&mut self, id: ComputerId) -> Option<&mut Computer> {
+        self.computers.iter_mut().find(|computer| computer.id == id)
+    }
+
     pub fn is_queued(&self, id: StudentId) -> bool {
         self.queue.contains(&id)
     }
@@ -362,6 +366,18 @@ impl AppData {
             .ok_or_else(|| "Компьютер не найден".to_string())?;
         let data = self;
         data.computers[index].toggle(&mut data.students, &mut data.queue)
+    }
+
+    pub fn update_computer(
+        &mut self,
+        id: ComputerId,
+        name: String,
+        room: String,
+        seats: usize,
+    ) -> Result<(), String> {
+        self.computer_mut(id)
+            .ok_or("Компьютер не найден")?
+            .update(name, room, seats)
     }
 }
 
@@ -742,5 +758,37 @@ mod tests {
         let mut data = sample_data();
 
         assert!(data.toggle_computer(ComputerId::new(99)).is_err());
+    }
+
+    #[test]
+    fn update_computer_changes_fields() {
+        let mut data = sample_data();
+
+        data.update_computer(
+            ComputerId::new(5),
+            String::from("PC-55"),
+            String::from("202"),
+            3,
+        )
+        .unwrap();
+
+        assert_eq!(data.computers[0].name, "PC-55");
+        assert_eq!(data.computers[0].room, "202");
+        assert_eq!(data.computers[0].max_student(), 3);
+    }
+
+    #[test]
+    fn update_computer_rejects_unknown_id() {
+        let mut data = sample_data();
+
+        assert!(
+            data.update_computer(
+                ComputerId::new(99),
+                String::from("PC"),
+                String::from("202"),
+                3
+            )
+            .is_err()
+        );
     }
 }

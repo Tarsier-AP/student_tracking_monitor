@@ -64,7 +64,18 @@ impl ClassroomManager {
                     let result = self.data.toggle_computer(id);
                     self.report(result, "Состояние компьютера изменено");
                 }
+
+                if ui.button("Изменить").clicked() {
+                    self.start_computer_edit(id, name.clone(), room.clone(), max);
+                }
             });
+        }
+
+        if self.computer_edit.is_some() {
+            egui::Window::new("Редактирование компьютера")
+                .collapsible(false)
+                .resizable(false)
+                .show(ui.ctx(), |ui| self.draw_computer_edit(ui));
         }
     }
 }

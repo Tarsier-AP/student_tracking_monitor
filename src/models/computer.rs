@@ -138,6 +138,16 @@ impl Computer {
         Ok(())
     }
 
+    pub fn update(&mut self, name: String, room: String, seats: usize) -> Result<(), String> {
+        let mut candidate = self.clone();
+        candidate.set_name(name.trim().to_owned())?;
+        candidate.set_room(room.trim().to_owned())?;
+        candidate.set_max_student(seats)?;
+        *self = candidate;
+
+        Ok(())
+    }
+
     pub fn archive(&mut self) {
         self.is_archived = true;
     }
@@ -632,5 +642,49 @@ mod tests {
         assert_eq!(computer.inventory_code, Some(String::from("INV-001")));
         assert_eq!(computer.mac, Some(String::from("AA:BB:CC:DD:EE:FF")));
         assert_eq!(computer.ip, Some(String::from("192.168.1.10")));
+    }
+
+    #[test]
+    fn computer_can_update_name_room_and_capacity() {
+        let mut computer = create_computer();
+
+        computer
+            .update(String::from("  PC-02  "), String::from(" 202 "), 5)
+            .unwrap();
+
+        assert_eq!(computer.name, "PC-02");
+        assert_eq!(computer.room, "202");
+        assert_eq!(computer.max_student, 5);
+    }
+
+    #[test]
+    fn computer_update_is_atomic_on_invalid_name() {
+        let mut computer = create_computer();
+
+        assert!(
+            computer
+                .update(String::new(), String::from("202"), 5)
+                .is_err()
+        );
+
+        assert_eq!(computer.name, "PC-01");
+        assert_eq!(computer.room, "Аудитория 101");
+        assert_eq!(computer.max_student, 2);
+    }
+
+    #[test]
+    fn computer_update_is_atomic_when_capacity_is_below_occupancy() {
+        let mut computer = create_computer();
+        computer.current_students = vec![StudentId::new(1), StudentId::new(2)];
+
+        assert!(
+            computer
+                .update(String::from("PC-02"), String::from("202"), 1)
+                .is_err()
+        );
+
+        assert_eq!(computer.name, "PC-01");
+        assert_eq!(computer.room, "Аудитория 101");
+        assert_eq!(computer.max_student, 2);
     }
 }
