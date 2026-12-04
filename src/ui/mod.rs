@@ -244,15 +244,13 @@ impl eframe::App for ClassroomManager {
 
         egui::CentralPanel::default().show(ui, |ui| {
             let (can_enqueue, can_unassign, can_dequeue) = {
-                let selected_student = self
-                    .selected_student
-                    .and_then(|id| self.data.students.iter().find(|student| student.id == id));
+                let selected_student = self.selected_student.and_then(|id| self.data.student(id));
 
                 let can_enqueue = selected_student
                     .map(|student| {
                         !student.is_archived()
                             && student.presence_status() != PresenceStatus::AtComputer
-                            && !self.data.queue.contains(&student.id)
+                            && !self.data.is_queued(student.id)
                     })
                     .unwrap_or(false);
 
@@ -262,7 +260,7 @@ impl eframe::App for ClassroomManager {
 
                 let can_dequeue = self
                     .selected_student
-                    .map(|id| self.data.queue.contains(&id))
+                    .map(|id| self.data.is_queued(id))
                     .unwrap_or(false);
 
                 (can_enqueue, can_unassign, can_dequeue)

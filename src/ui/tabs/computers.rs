@@ -7,9 +7,7 @@ impl ClassroomManager {
     pub(crate) fn draw_computers(&mut self, ui: &mut egui::Ui) {
         ui.heading("Компьютеры");
 
-        let selected = self
-            .selected_student
-            .and_then(|id| self.data.students.iter().find(|student| student.id == id));
+        let selected = self.selected_student.and_then(|id| self.data.student(id));
 
         let computers: Vec<(
             ComputerId,

@@ -116,10 +116,10 @@ mod tests {
         let _ = layout.add_position(create_position(1, 15, 20));
 
         let position = layout
-        .positions
-        .iter()
-        .find(|position| position.computer_id == ComputerId(1))
-        .unwrap();
+            .positions
+            .iter()
+            .find(|position| position.computer_id == ComputerId(1))
+            .unwrap();
 
         assert_eq!(position.grid_x, 5);
         assert_eq!(position.grid_y, 10);

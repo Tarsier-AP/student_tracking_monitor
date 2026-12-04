@@ -222,6 +222,18 @@ impl AppData {
         self.students.iter_mut().find(|student| student.id == id)
     }
 
+    pub fn student(&self, id: StudentId) -> Option<&Student> {
+        self.students.iter().find(|student| student.id == id)
+    }
+
+    pub fn computer(&self, id: ComputerId) -> Option<&Computer> {
+        self.computers.iter().find(|computer| computer.id == id)
+    }
+
+    pub fn is_queued(&self, id: StudentId) -> bool {
+        self.queue.contains(&id)
+    }
+
     pub fn student_names(&self) -> HashMap<StudentId, &str> {
         let users: HashMap<UserId, &str> = self
             .users

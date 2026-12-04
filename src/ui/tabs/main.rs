@@ -231,9 +231,8 @@ impl ClassroomManager {
         if let Some(computer_id) = self.selected_computer {
             let exists = self
                 .data
-                .computers
-                .iter()
-                .any(|computer| computer.id == computer_id && !computer.is_archived());
+                .computer(computer_id)
+                .is_some_and(|computer| !computer.is_archived());
 
             if exists {
                 self.draw_computer_panel(ui, computer_id);
@@ -246,12 +245,7 @@ impl ClassroomManager {
     }
 
     fn draw_computer_panel(&mut self, ui: &mut egui::Ui, computer_id: ComputerId) {
-        let Some(computer) = self
-            .data
-            .computers
-            .iter()
-            .find(|computer| computer.id == computer_id)
-        else {
+        let Some(computer) = self.data.computer(computer_id) else {
             return;
         };
 
