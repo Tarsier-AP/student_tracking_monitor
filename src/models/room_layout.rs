@@ -84,4 +84,56 @@ mod tests {
 
         assert!(layout.positions.is_empty());
     }
+
+    #[test]
+    fn room_layout_add_position_adds_position() {
+        let mut layout = RoomLayout::default();
+
+        let result = layout.add_position(create_position(1, 5, 10));
+
+        assert!(result.is_ok());
+        assert_eq!(layout.positions.len(), 1);
+    }
+
+    #[test]
+    fn room_layout_add_pos_rejects_duplicate_computer_id() {
+        let mut layout = RoomLayout::default();
+
+        layout.add_position(create_position(1, 5, 10)).unwrap();
+
+        let result = layout.add_position(create_position(1, 15, 20));
+
+        assert!(result.is_err());
+        assert_eq!(layout.positions.len(), 1);
+    }
+
+    #[test]
+    fn room_layout_add_pos_does_not_modify_existing_pos_on_err() {
+        let mut layout = RoomLayout::default();
+
+        layout.add_position(create_position(1, 5, 10)).unwrap();
+
+        let _ = layout.add_position(create_position(1, 15, 20));
+
+        let position = layout
+        .positions
+        .iter()
+        .find(|position| position.computer_id == ComputerId(1))
+        .unwrap();
+
+        assert_eq!(position.grid_x, 5);
+        assert_eq!(position.grid_y, 10);
+    }
+
+    #[test]
+    fn room_layout_add_position_rejects_occupied_cell() {
+        let mut layout = RoomLayout::default();
+
+        layout.add_position(create_position(1, 5, 10)).unwrap();
+
+        let result = layout.add_position(create_position(2, 5, 10));
+
+        assert!(result.is_err());
+        assert_eq!(layout.positions.len(), 1);
+    }
 }

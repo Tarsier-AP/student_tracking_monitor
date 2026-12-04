@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::logic::{assignment, layout, queue};
 use crate::models::{
     Computer, ComputerId, ComputerPosition, Note, PresenceStatus, Role, RoomLayout, Student,
-    StudentId, User, UserId, 
+    StudentId, User, UserId,
 };
 
 use crate::storage::json::load_json_or_default;
@@ -359,7 +359,8 @@ mod tests {
     use crate::models::note::MessageId;
     use crate::models::student::{Task, TaskStatus};
     use crate::models::{
-        ComputerAvailability, ComputerPosition, Note, PresenceStatus, Role, StudentId, UserId};
+        ComputerAvailability, ComputerPosition, Note, PresenceStatus, Role, StudentId, UserId,
+    };
     use chrono::{NaiveDate, TimeZone, Utc};
     use url::Url;
 
