@@ -4,10 +4,7 @@ use std::path::PathBuf;
 
 use eframe::egui;
 
-use crate::logic::layout;
-use crate::models::{
-    Computer, ComputerId, ComputerPosition, PresenceStatus, Role, Student, StudentId, User,
-};
+use crate::models::{ComputerId, PresenceStatus, StudentId};
 use crate::storage::data::AppData;
 use crate::storage::json::save_json;
 use tabs::Tab;
@@ -103,21 +100,26 @@ impl ClassroomManager {
     }
 
     fn add_student(&mut self) -> Result<(), String> {
-        self.data.add_student(self.name.clone(), self.group.clone())?;
+        self.data
+            .add_student(self.name.clone(), self.group.clone())?;
+
         self.name.clear();
         self.group.clear();
+
         Ok(())
     }
 
     fn add_computer(&mut self) -> Result<(), String> {
         self.data.add_computer(
-            self.computer_name.clone(), 
-            self.computer_room.clone(), 
-            self.seats
+            self.computer_name.clone(),
+            self.computer_room.clone(),
+            self.seats,
         )?;
+
         self.computer_name.clear();
         self.computer_room.clear();
         self.seats = 1;
+
         Ok(())
     }
 
@@ -145,18 +147,6 @@ impl ClassroomManager {
     fn dequeue_selected(&mut self) -> Result<(), String> {
         self.data
             .dequeue(self.selected_student.ok_or("Студент не выбран")?)
-    }
-
-    fn toggle_by_id(&mut self, computer_id: ComputerId) -> Result<(), String> {
-        let index = self
-            .data
-            .computers
-            .iter()
-            .position(|computer| computer.id == computer_id)
-            .ok_or("Компьютер не найден")?;
-
-        let data = &mut self.data;
-        data.computers[index].toggle(&mut data.students, &mut data.queue)
     }
 
     fn draw_student_form(&mut self, ui: &mut egui::Ui) {

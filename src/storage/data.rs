@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::logic::{assignment, layout, queue};
 use crate::models::{
-    Computer, ComputerId, ComputerPosition, Note, PresenceStatus, Role, RoomLayout, Student, StudentId, User, UserId,
+    Computer, ComputerId, ComputerPosition, Note, PresenceStatus, Role, RoomLayout, Student,
+    StudentId, User, UserId,
 };
 use crate::storage::json::load_json_or_default;
 
@@ -313,19 +314,30 @@ impl AppData {
     pub fn add_student(&mut self, full_name: String, group: String) -> Result<StudentId, String> {
         let user_id = self.new_user_id();
         let student_id = self.new_student_id();
+
         let user = User::new(user_id, full_name.trim().to_owned(), Role::Student)?;
         let student = Student::new(student_id, user_id, group.trim().to_owned(), Vec::new())?;
+
         self.users.push(user);
         self.students.push(student);
+
         Ok(student_id)
     }
 
-    pub fn add_computer(&mut self, name: String, room: String, seats: usize) -> Result<ComputerId, String> {
+    pub fn add_computer(
+        &mut self,
+        name: String,
+        room: String,
+        seats: usize,
+    ) -> Result<ComputerId, String> {
         let id = self.new_computer_id();
         let computer = Computer::new(id, name.trim().to_owned(), room.trim().to_owned(), seats)?;
+
         let (grid_x, grid_y) = layout::next_free_position(&self.room_layout);
-        self.room_layout.add_position(ComputerPosition::new(id, grid_x, grid_y))?;
+        self.room_layout
+            .add_position(ComputerPosition::new(id, grid_x, grid_y))?;
         self.computers.push(computer);
+
         Ok(id)
     }
 
@@ -335,19 +347,17 @@ impl AppData {
             .iter()
             .position(|c| c.id == id)
             .ok_or_else(|| "Компьютер не найден".to_string())?;
-        self.computers[index].toggle(&mut self.students, &mut self.queue)
+        let data = self;
+        data.computers[index].toggle(&mut data.students, &mut data.queue)
     }
-
-
-
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::models::{
-        ComputerPosition, MessageId, Note, PresenceStatus, Role, StudentId, Task, TaskStatus,
-        UserId,
+        ComputerAvailability, ComputerPosition, MessageId, Note, PresenceStatus, Role, StudentId,
+        Task, TaskStatus, UserId,
     };
     use chrono::{NaiveDate, TimeZone, Utc};
     use url::Url;
@@ -645,5 +655,78 @@ mod tests {
 
         assert_eq!((first.grid_x, first.grid_y), (2, 3));
         assert_eq!((second.grid_x, second.grid_y), (0, 0));
+    }
+
+    #[test]
+    fn add_student_creates_user_and_student() {
+        let mut data = AppData::default();
+
+        let id = data
+            .add_student("  Иван Иванов  ".into(), "  ИС-21  ".into())
+            .unwrap();
+
+        assert_eq!(data.users.len(), 1);
+        assert_eq!(data.students.len(), 1);
+        assert_eq!(data.students[0].id, id);
+        assert_eq!(data.students[0].group, "ИС-21");
+        assert_eq!(data.users[0].full_name, "Иван Иванов");
+    }
+
+    #[test]
+    fn add_student_rejects_empty_group_and_adds_nothing() {
+        let mut data = AppData::default();
+
+        assert!(
+            data.add_student("Иван Иванов".into(), "   ".into())
+                .is_err()
+        );
+        assert!(data.users.is_empty());
+        assert!(data.students.is_empty());
+    }
+
+    #[test]
+    fn add_computer_creates_computer_and_layout_position() {
+        let mut data = AppData::default();
+
+        let id = data
+            .add_computer(" PC-01 ".into(), " 101 ".into(), 3)
+            .unwrap();
+
+        assert_eq!(data.computers.len(), 1);
+        assert_eq!(data.computers[0].id, id);
+        assert_eq!(data.computers[0].name, "PC-01");
+        assert_eq!(data.computers[0].room, "101");
+        assert_eq!(data.room_layout.positions[0].computer_id, id);
+    }
+
+    #[test]
+    fn add_computer_rejects_zero_seats_and_adds_nothing() {
+        let mut data = AppData::default();
+
+        assert!(data.add_computer("PC-01".into(), "101".into(), 0).is_err());
+        assert!(data.computers.is_empty());
+        assert!(data.room_layout.positions.is_empty());
+    }
+
+    #[test]
+    fn toggle_computer_returns_students_to_queue() {
+        let mut data = sample_data();
+
+        data.toggle_computer(ComputerId::new(5)).unwrap();
+
+        assert_eq!(
+            data.computers[0].availability(),
+            ComputerAvailability::Offline
+        );
+        assert!(data.computers[0].students().is_empty());
+        assert_eq!(data.students[0].presence_status(), PresenceStatus::Waiting);
+        assert_eq!(data.queue, VecDeque::from([StudentId::new(10)]));
+    }
+
+    #[test]
+    fn toggle_computer_rejects_unknown_id() {
+        let mut data = sample_data();
+
+        assert!(data.toggle_computer(ComputerId::new(99)).is_err());
     }
 }

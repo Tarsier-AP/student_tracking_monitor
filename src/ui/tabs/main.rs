@@ -293,7 +293,7 @@ impl ClassroomManager {
             };
 
             if ui.button(toggle_label).clicked() {
-                let result = self.toggle_by_id(computer_id);
+                let result = self.data.toggle_computer(computer_id);
                 self.report(result, "Состояние компьютера изменено");
             }
         });
