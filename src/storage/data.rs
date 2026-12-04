@@ -5,8 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::logic::{assignment, layout, queue};
 use crate::models::{
-    Computer, ComputerId, ComputerPosition, Note, PresenceStatus, Role, RoomLayout, Student,
-    StudentId, User, UserId,
+    Computer, ComputerId, ComputerPosition, Note, PresenceStatus, Role, RoomLayout, Student, StudentId, User, UserId,
 };
 
 use crate::storage::json::load_json_or_default;
@@ -238,6 +237,23 @@ impl AppData {
         self.queue.contains(&id)
     }
 
+    pub fn can_enqueue(&self, id: StudentId) -> bool {
+        self.student(id).is_some_and(|student| {
+            !student.is_archived()
+            && student.presence_status() != PresenceStatus::AtComputer
+            && !self.is_queued(id)
+        })
+    }
+
+    pub fn can_unassign(&self, id: StudentId) -> bool {
+        self.student(id)
+        .is_some_and(|student| student.presence_status() == PresenceStatus::AtComputer)
+    }
+
+    pub fn can_dequeue(&self, id: StudentId) -> bool {
+        self.is_queued(id)
+    }
+
     pub fn student_names(&self) -> HashMap<StudentId, &str> {
         let users: HashMap<UserId, &str> = self
             .users
@@ -378,6 +394,36 @@ impl AppData {
         self.computer_mut(id)
             .ok_or("Компьютер не найден")?
             .update(name, room, seats)
+    }
+
+    pub fn update_student(
+        &mut self,
+        id: StudentId,
+        full_name: String,
+        group: String,
+    ) -> Result<(), String> {
+        let student = self
+            .students
+            .iter()
+            .position(|student| student.id == id)
+            .ok_or("Студент не найден")?;
+        let user_id = self.students[student].user_id;
+        let user = self
+            .users
+            .iter()
+            .position(|user| user.id == user_id)
+            .ok_or("Пользователь не найден")?;
+
+        let mut candidate_user = self.users[user].clone();
+        candidate_user.set_full_name(full_name.trim().to_owned())?;
+
+        let mut candidate_student = self.students[student].clone();
+        candidate_student.set_group(group.trim().to_owned())?;
+
+        self.users[user] = candidate_user;
+        self.students[student] = candidate_student;
+
+        Ok(())
     }
 }
 
@@ -790,5 +836,66 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn update_student_changes_name_and_group() {
+        let mut data = sample_data();
+
+        data.update_student(
+            StudentId::new(10),
+            String::from("  Пётр Петров  "),
+            String::from("  ИС-22  "),
+        )
+        .unwrap();
+
+        assert_eq!(data.users[0].full_name, "Пётр Петров");
+        assert_eq!(data.students[0].group, "ИС-22");
+    }
+
+    #[test]
+    fn update_student_rejects_unknown_id() {
+        let mut data = sample_data();
+
+        assert!(data
+            .update_student(StudentId::new(99), String::from("Пётр"), String::from("ИС-22"))
+            .is_err());
+    }
+
+    #[test]
+    fn update_student_is_atomic_on_empty_group() {
+        let mut data = sample_data();
+
+        assert!(data
+            .update_student(StudentId::new(10), String::from("Пётр Петров"), String::new())
+            .is_err());
+
+        assert_eq!(data.users[0].full_name, "Иван Иванов");
+        assert_eq!(data.students[0].group, "ИС-21");
+    }
+
+    #[test]
+    fn capabilities_follow_presence_and_queue() {
+        let mut data = sample_data();
+        let id = StudentId::new(10);
+
+        assert!(data.can_unassign(id));
+        assert!(!data.can_enqueue(id));
+        assert!(!data.can_dequeue(id));
+
+        data.unassign(id).unwrap();
+
+        assert!(!data.can_unassign(id));
+        assert!(!data.can_enqueue(id));
+        assert!(data.can_dequeue(id));
+
+        data.dequeue(id).unwrap();
+
+        assert!(data.can_enqueue(id));
+        assert!(!data.can_unassign(id));
+        assert!(!data.can_dequeue(id));
+
+        assert!(!data.can_enqueue(StudentId::new(99)));
+        assert!(!data.can_unassign(StudentId::new(99)));
     }
 }

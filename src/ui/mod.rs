@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use eframe::egui;
 
-use crate::models::{ComputerId, PresenceStatus, StudentId};
+use crate::models::{ComputerId, StudentId};
 use crate::storage::data::AppData;
 use crate::storage::json::save_json;
 use tabs::Tab;
@@ -15,6 +15,13 @@ struct ComputerEdit {
     room: String,
     seats: usize,
 }
+
+struct StudentEdit {
+    id: StudentId,
+    name: String,
+    group: String,
+}
+
 
 pub struct ClassroomManager {
     data: AppData,
@@ -31,6 +38,7 @@ pub struct ClassroomManager {
     message: Option<String>,
     message_is_error: bool,
     computer_edit: Option<ComputerEdit>,
+    student_edit: Option<StudentEdit>,
 }
 
 impl ClassroomManager {
@@ -69,6 +77,7 @@ impl ClassroomManager {
             message_is_error: false,
             selected_computer: None,
             computer_edit: None,
+            student_edit: None,
         }
     }
 
@@ -259,7 +268,53 @@ impl ClassroomManager {
             self.computer_edit = Some(edit);
         }
     }
+
+    fn start_student_edit(&mut self, id: StudentId, name: String, group: String) {
+        self.student_edit = Some(StudentEdit { id, name, group });
+    }
+
+    fn draw_student_edit(&mut self, ui: &mut egui::Ui) {
+        let Some(mut edit) = self.student_edit.take() else {
+            return;
+        };
+
+        ui.horizontal(|ui| {
+            ui.label("ФИО");
+            ui.text_edit_singleline(&mut edit.name);
+        });
+        ui.horizontal(|ui| {
+            ui.label("Группа");
+            ui.text_edit_singleline(&mut edit.group);
+        });
+
+        let mut save = false;
+        let mut cancel = false;
+
+        ui.horizontal(|ui| {
+            save = ui.button("Сохранить").clicked();
+            cancel = ui.button("Отмена").clicked();
+        });
+
+        if cancel {
+            return;
+        }
+
+        if save {
+            let result = self
+                .data
+                .update_student(edit.id, edit.name.clone(), edit.group.clone());
+
+            if result.is_err() {
+                self.student_edit = Some(edit);
+            }
+
+            self.report(result, "Студент обновлён");
+        } else {
+            self.student_edit = Some(edit);
+        }
+    }
 }
+
 
 impl eframe::App for ClassroomManager {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -309,28 +364,10 @@ impl eframe::App for ClassroomManager {
         }
 
         egui::CentralPanel::default().show(ui, |ui| {
-            let (can_enqueue, can_unassign, can_dequeue) = {
-                let selected_student = self.selected_student.and_then(|id| self.data.student(id));
-
-                let can_enqueue = selected_student
-                    .map(|student| {
-                        !student.is_archived()
-                            && student.presence_status() != PresenceStatus::AtComputer
-                            && !self.data.is_queued(student.id)
-                    })
-                    .unwrap_or(false);
-
-                let can_unassign = selected_student
-                    .map(|student| student.presence_status() == PresenceStatus::AtComputer)
-                    .unwrap_or(false);
-
-                let can_dequeue = self
-                    .selected_student
-                    .map(|id| self.data.is_queued(id))
-                    .unwrap_or(false);
-
-                (can_enqueue, can_unassign, can_dequeue)
-            };
+            let selected = self.selected_student;
+                let can_enqueue = selected.is_some_and(|id| self.data.can_enqueue(id));
+                let can_unassign = selected.is_some_and(|id| self.data.can_unassign(id));
+                let can_dequeue = selected.is_some_and(|id| self.data.can_dequeue(id));
 
             if matches!(self.tab, Tab::Students | Tab::Queue) {
                 ui.horizontal(|ui| {
