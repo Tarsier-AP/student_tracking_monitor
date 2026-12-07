@@ -23,6 +23,7 @@ impl ClassroomManager {
             .data
             .computers
             .iter()
+            .filter(|computer| self.show_archived || !computer.is_archived())
             .map(|computer| {
                 (
                     computer.id,
