@@ -3,10 +3,13 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use chrono::{DateTime, Utc};
+
 use crate::logic::{assignment, layout, queue};
+use crate::models::note::{MAX_MESSAGE_LEN, MessageId};
 use crate::models::{
     Computer, ComputerId, ComputerPosition, Note, PresenceStatus, Role, RoomLayout, Student,
-    StudentId, User, UserId,
+    StudentId, User, UserId, user,
 };
 
 use crate::storage::json::load_json_or_default;
@@ -17,19 +20,22 @@ pub struct AppData {
     pub users: Vec<User>,
     pub students: Vec<Student>,
     pub computers: Vec<Computer>,
+    pub current_user: Option<UserId>,
     pub notes: Vec<Note>,
     pub queue: VecDeque<StudentId>,
     pub room_layout: RoomLayout,
     pub next_user_id: u64,
     pub next_student_id: u64,
     pub next_computer_id: u64,
+    pub next_note_id: u64,
 }
 
 impl AppData {
     // MARK: Loading
 
     pub fn load(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
-        let data: Self = load_json_or_default(path)?;
+        let mut data: Self = load_json_or_default(path)?;
+        data.normalize_note_counter();
         data.validate()?;
         Ok(data)
     }
@@ -64,6 +70,12 @@ impl AppData {
                 .unwrap_or(0),
         ) + 1;
         ComputerId(self.next_computer_id)
+    }
+
+    fn normalize_note_counter(&mut self) {
+        self.next_note_id = self
+            .next_note_id
+            .max(self.notes.last().map_or(0, |note| note.id.0));
     }
 
     // MARK: Layout
@@ -121,6 +133,32 @@ impl AppData {
                 .is_some_and(|task| task.title.trim().is_empty())
             {
                 return Err(format!("У студента {} пустое задание", student.id.0));
+            }
+        }
+
+        for pair in self.notes.windows(2) {
+            if pair[0].id.0 >= pair[1].id.0 {
+                return Err(String::from("Заметки с одинаковым или неправильным id"));
+            }
+        }
+
+        for note in &self.notes {
+            if !user_ids.contains(&note.sent_by) {
+                return Err(format!("У заметки {} нет автора", note.id.0));
+            }
+
+            if !user_ids.contains(&note.sent_to) {
+                return Err(format!("У заметки {} нет получателя", note.id.0));
+            }
+
+            if note
+                .edited_at
+                .is_some_and(|edited_at| edited_at < note.created_at)
+            {
+                return Err(format!(
+                    "У заметки {} время изменения раньше создания",
+                    note.id.0
+                ));
             }
         }
 
@@ -260,16 +298,15 @@ impl AppData {
     }
 
     pub fn is_queued(&self, id: StudentId) -> bool {
-        self.queue.contains(&id)
+        self.student(id)
+            .is_some_and(|student| student.presence_status() == PresenceStatus::Waiting)
     }
 
     // MARK: Capabilities
 
     pub fn can_enqueue(&self, id: StudentId) -> bool {
         self.student(id).is_some_and(|student| {
-            !student.is_archived()
-                && student.presence_status() != PresenceStatus::AtComputer
-                && !self.is_queued(id)
+            !student.is_archived() && student.presence_status() != PresenceStatus::AtComputer
         })
     }
 
@@ -377,16 +414,35 @@ impl AppData {
     // MARK: Creation
 
     pub fn add_student(&mut self, full_name: String, group: String) -> Result<StudentId, String> {
+        let mut user = User::new(UserId(0), full_name.trim().to_owned(), Role::Student)?;
+        let mut student =
+            Student::new(StudentId(0), UserId(0), group.trim().to_owned(), Vec::new())?;
+
         let user_id = self.new_user_id();
         let student_id = self.new_student_id();
 
-        let user = User::new(user_id, full_name.trim().to_owned(), Role::Student)?;
-        let student = Student::new(student_id, user_id, group.trim().to_owned(), Vec::new())?;
+        user.id = user_id;
+        student.user_id = user_id;
+        student.id = student_id;
 
         self.users.push(user);
         self.students.push(student);
 
         Ok(student_id)
+    }
+
+    pub fn add_user(&mut self, full_name: String, role: Role) -> Result<UserId, String> {
+        if role == Role::Student {
+            return Err("Студента создавайте через «Новый студент»".into());
+        }
+
+        let mut user = User::new(UserId(0), full_name.trim().to_owned(), role)?;
+        let user_id = self.new_user_id();
+        user.id = user_id;
+
+        self.users.push(user);
+
+        Ok(user_id)
     }
 
     pub fn add_computer(
@@ -395,8 +451,15 @@ impl AppData {
         room: String,
         seats: usize,
     ) -> Result<ComputerId, String> {
+        let mut computer = Computer::new(
+            ComputerId(0),
+            name.trim().to_owned(),
+            room.trim().to_owned(),
+            seats,
+        )?;
+
         let id = self.new_computer_id();
-        let computer = Computer::new(id, name.trim().to_owned(), room.trim().to_owned(), seats)?;
+        computer.id = id;
 
         let (grid_x, grid_y) = layout::next_free_position(&self.room_layout);
         self.room_layout
@@ -460,6 +523,107 @@ impl AppData {
         Ok(())
     }
 
+    // MARK: Notes
+
+    pub fn set_current_user(&mut self, id: UserId) -> Result<(), String> {
+        let user = self
+            .users
+            .iter()
+            .find(|user| user.id == id)
+            .ok_or("Пользователь не найден")?;
+
+        if user.is_archived {
+            return Err("Пользователь в архиве".into());
+        }
+
+        if user.role == Role::Student {
+            return Err("Студент не может быть автором заметки".into());
+        }
+
+        self.current_user = Some(id);
+        Ok(())
+    }
+
+    fn note_index(&self, id: MessageId) -> Option<usize> {
+        self.notes
+            .binary_search_by_key(&id.0, |note| note.id.0)
+            .ok()
+    }
+
+    pub fn add_note(
+        &mut self,
+        sent_to: UserId,
+        message: String,
+        created_at: DateTime<Utc>,
+    ) -> Result<MessageId, String> {
+        let sent_by = self.current_user.ok_or("Текущий пользователь не выбран")?;
+
+        let author = self
+            .users
+            .iter()
+            .find(|user| user.id == sent_by)
+            .ok_or("Автор не найден")?;
+
+        if author.is_archived {
+            return Err("Автор в архиве".into());
+        }
+
+        if author.role == Role::Student {
+            return Err("Студент не может быть автором заметки".into());
+        }
+
+        let recipient = self
+            .users
+            .iter()
+            .find(|user| user.id == sent_to)
+            .ok_or("Получатель не найден")?;
+
+        if recipient.is_archived {
+            return Err("Получатель в архиве".into());
+        }
+
+        let id = MessageId(
+            self.next_note_id
+                .max(self.notes.last().map_or(0, |note| note.id.0))
+                + 1,
+        );
+        let note = Note::new(id, sent_by, sent_to, message, created_at)?;
+
+        self.next_note_id = id.0;
+        self.notes.push(note);
+
+        Ok(id)
+    }
+
+    pub fn edit_note(
+        &mut self,
+        id: MessageId,
+        message: String,
+        edited_at: DateTime<Utc>,
+    ) -> Result<(), String> {
+        let index = self.note_index(id).ok_or("Заметка не найдена")?;
+        let current_user = self.current_user.ok_or("Текущий пользователь не выбран")?;
+
+        if self.notes[index].sent_by != current_user {
+            return Err("Редактировать заметку может только автор".into());
+        }
+
+        self.notes[index].edit(message, edited_at)
+    }
+
+    pub fn can_edit_note(&self, note: &Note) -> bool {
+        self.current_user == Some(note.sent_by)
+    }
+
+    pub fn recent_notes(&self, recipient: UserId, limit: usize) -> Vec<&Note> {
+        self.notes
+            .iter()
+            .rev()
+            .filter(|note| note.sent_to == recipient)
+            .take(limit)
+            .collect()
+    }
+
     // MARK: Archive
 
     pub fn archive_student(&mut self, id: StudentId) -> Result<(), String> {
@@ -518,6 +682,20 @@ impl AppData {
             self.users.retain(|user| user.id != user_id);
         }
 
+        let referenced_by_notes = self
+            .notes
+            .iter()
+            .any(|note| note.sent_by == user_id || note.sent_to == user_id);
+
+        if !referenced_by_notes
+            && !self
+                .students
+                .iter()
+                .any(|student| student.user_id == user_id)
+        {
+            self.users.retain(|user| user.id != user_id);
+        }
+
         Ok(())
     }
 
@@ -547,6 +725,10 @@ mod tests {
     };
     use chrono::{NaiveDate, TimeZone, Utc};
     use url::Url;
+
+    fn later() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 11, 24, 11, 0, 0).unwrap()
+    }
 
     fn sample_data() -> AppData {
         let mut data = AppData::default();
@@ -1101,6 +1283,8 @@ mod tests {
         data.dequeue(id).unwrap();
         data.delete_student(id).unwrap();
 
+        data.notes.clear();
+
         assert!(data.students.is_empty());
         assert!(data.users.is_empty());
         assert!(data.queue.is_empty());
@@ -1164,5 +1348,250 @@ mod tests {
 
         assert!(data.delete_student(StudentId::new(99)).is_err());
         assert!(data.delete_computer(ComputerId::new(99)).is_err());
+    }
+
+    #[test]
+    fn add_and_edit_note_succeed() {
+        let mut data = sample_data();
+        data.set_current_user(UserId::new(1)).unwrap();
+
+        let id = data
+            .add_note(UserId::new(1), String::from("Новая заметка"), later())
+            .unwrap();
+
+        assert_eq!(id, MessageId::new(2));
+        assert_eq!(data.notes.len(), 2);
+        assert_eq!(data.notes[1].sent_by, UserId::new(1));
+        assert_eq!(data.notes[1].sent_to, UserId::new(1));
+
+        data.edit_note(id, String::from("Изменено"), later())
+            .unwrap();
+
+        assert_eq!(data.notes[1].message, "Изменено");
+        assert_eq!(data.notes[1].edited_at, Some(later()));
+    }
+
+    #[test]
+    fn edit_note_rejects_non_author() {
+        let mut data = sample_data();
+        data.add_user(String::from("Пётр"), Role::Mentor).unwrap();
+        data.set_current_user(UserId::new(2)).unwrap();
+
+        assert!(
+            data.edit_note(MessageId::new(1), String::from("Чужое"), later())
+                .is_err()
+        );
+        assert_eq!(data.notes[0].message, "Проверить задание");
+    }
+
+    #[test]
+    fn add_note_rejects_unknown_or_archived_author() {
+        let mut data = sample_data();
+
+        data.current_user = Some(UserId::new(99));
+        assert!(
+            data.add_note(UserId::new(1), String::from("Текст"), later())
+                .is_err()
+        );
+
+        data.current_user = Some(UserId::new(1));
+        data.users[0].archive();
+        assert!(
+            data.add_note(UserId::new(1), String::from("Текст"), later())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn add_note_rejects_unknown_or_archived_recipient() {
+        let mut data = sample_data();
+        data.set_current_user(UserId::new(1)).unwrap();
+
+        assert!(
+            data.add_note(UserId::new(99), String::from("Текст"), later())
+                .is_err()
+        );
+
+        let recipient = data.add_user(String::from("Пётр"), Role::Mentor).unwrap();
+        data.users
+            .iter_mut()
+            .find(|user| user.id == recipient)
+            .unwrap()
+            .archive();
+
+        assert!(
+            data.add_note(recipient, String::from("Текст"), later())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn add_note_rejects_empty_and_too_long_message() {
+        let mut data = sample_data();
+        data.set_current_user(UserId::new(1)).unwrap();
+
+        assert!(
+            data.add_note(UserId::new(1), String::new(), later())
+                .is_err()
+        );
+
+        assert!(
+            data.add_note(UserId::new(1), "x".repeat(MAX_MESSAGE_LEN + 1), later(),)
+                .is_err()
+        );
+
+        assert!(
+            data.edit_note(MessageId::new(1), "x".repeat(MAX_MESSAGE_LEN + 1), later(),)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn failed_note_add_does_not_burn_id() {
+        let mut data = sample_data();
+        data.set_current_user(UserId::new(1)).unwrap();
+        let before = data.next_note_id;
+
+        assert!(
+            data.add_note(UserId::new(1), String::new(), later())
+                .is_err()
+        );
+
+        assert_eq!(data.next_note_id, before);
+        assert_eq!(data.notes.len(), 1);
+
+        let id = data
+            .add_note(UserId::new(1), String::from("Текст"), later())
+            .unwrap();
+
+        assert_eq!(id, MessageId::new(2));
+    }
+
+    #[test]
+    fn failed_creation_does_not_burn_ids() {
+        let mut data = AppData::default();
+
+        assert!(
+            data.add_student(String::new(), String::from("ИС-21"))
+                .is_err()
+        );
+        assert_eq!(data.next_user_id, 0);
+        assert_eq!(data.next_student_id, 0);
+
+        assert!(
+            data.add_computer(String::from("PC-01"), String::from("101"), 0)
+                .is_err()
+        );
+        assert_eq!(data.next_computer_id, 0);
+    }
+
+    #[test]
+    fn add_user_rejects_student_role() {
+        let mut data = AppData::default();
+
+        assert!(
+            data.add_user(String::from("Студент"), Role::Student)
+                .is_err()
+        );
+        assert!(data.users.is_empty());
+    }
+
+    #[test]
+    fn legacy_json_gets_note_counter_from_last_note() {
+        let mut value = serde_json::to_value(sample_data()).unwrap();
+        value.as_object_mut().unwrap().remove("next_note_id");
+        let mut data: AppData = serde_json::from_value(value).unwrap();
+
+        assert_eq!(data.next_note_id, 0);
+
+        data.normalize_note_counter();
+
+        assert_eq!(data.next_note_id, 1);
+    }
+
+    #[test]
+    fn validation_rejects_unsorted_or_duplicate_note_ids() {
+        let mut data = sample_data();
+        data.notes.push(
+            Note::new(
+                MessageId::new(1),
+                UserId::new(1),
+                UserId::new(1),
+                String::from("Дубль"),
+                later(),
+            )
+            .unwrap(),
+        );
+        assert!(data.validate().is_err());
+
+        data.notes.pop();
+        data.notes.push(
+            Note::new(
+                MessageId::new(0),
+                UserId::new(1),
+                UserId::new(1),
+                String::from("Раньше"),
+                later(),
+            )
+            .unwrap(),
+        );
+        assert!(data.validate().is_err());
+    }
+
+    #[test]
+    fn note_lookup_finds_first_last_and_missing() {
+        let mut data = sample_data();
+        data.notes.push(
+            Note::new(
+                MessageId::new(2),
+                UserId::new(1),
+                UserId::new(1),
+                String::from("Вторая"),
+                later(),
+            )
+            .unwrap(),
+        );
+
+        assert_eq!(data.note_index(MessageId::new(1)), Some(0));
+        assert_eq!(data.note_index(MessageId::new(2)), Some(1));
+        assert_eq!(data.note_index(MessageId::new(99)), None);
+    }
+
+    #[test]
+    fn recent_notes_returns_newest_first_and_caps_at_limit() {
+        let mut data = sample_data();
+
+        for id in 2..=60 {
+            data.notes.push(
+                Note::new(
+                    MessageId::new(id),
+                    UserId::new(1),
+                    UserId::new(1),
+                    format!("Заметка {id}"),
+                    later(),
+                )
+                .unwrap(),
+            );
+        }
+
+        let notes = data.recent_notes(UserId::new(1), 50);
+
+        assert_eq!(notes.len(), 50);
+        assert_eq!(notes[0].id, MessageId::new(60));
+        assert_eq!(notes[49].id, MessageId::new(11));
+    }
+
+    #[test]
+    fn delete_student_keeps_user_referenced_by_notes() {
+        let mut data = sample_data();
+        let id = StudentId::new(10);
+
+        data.unassign(id).unwrap();
+        data.dequeue(id).unwrap();
+        data.delete_student(id).unwrap();
+
+        assert!(data.students.is_empty());
+        assert_eq!(data.users.len(), 1);
+        assert_eq!(data.notes.len(), 1);
     }
 }

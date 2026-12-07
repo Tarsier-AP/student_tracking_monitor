@@ -5,6 +5,8 @@ use super::UserId;
 
 id_type!(MessageId);
 
+pub const MAX_MESSAGE_LEN: usize = 2_000;
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Note {
     pub id: MessageId,
@@ -27,6 +29,10 @@ impl Note {
             return Err(String::from("Сообщение не может быть пустым!"));
         }
 
+        if message.chars().count() > MAX_MESSAGE_LEN {
+            return Err(format!("Сообщение длинее {MAX_MESSAGE_LEN} символов!"));
+        }
+
         Ok(Self {
             id,
             sent_by,
@@ -40,6 +46,10 @@ impl Note {
     pub fn edit(&mut self, message: String, edited_at: DateTime<Utc>) -> Result<(), String> {
         if message.trim().is_empty() {
             return Err(String::from("Заметка не может быть пустой!"));
+        }
+
+        if message.chars().count() > MAX_MESSAGE_LEN {
+            return Err(format!("Сообщение длинее {MAX_MESSAGE_LEN} символов!"));
         }
 
         self.message = message;
@@ -233,5 +243,31 @@ mod tests {
 
         assert_eq!(note.message, "Второе изменение");
         assert_eq!(note.edited_at, Some(second_edit));
+    }
+
+    #[test]
+    fn note_new_rejects_too_long_message() {
+        let result = Note::new(
+            MessageId::new(1),
+            UserId::new(2),
+            UserId::new(3),
+            "x".repeat(MAX_MESSAGE_LEN + 1),
+            created_at(),
+        );
+
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn note_edit_rejects_too_long_message() {
+        let mut note = create_note();
+        let original = note.message.clone();
+
+        assert!(
+            note.edit("x".repeat(MAX_MESSAGE_LEN + 1), edited_at())
+                .is_err()
+        );
+
+        assert_eq!(note.message, original);
     }
 }
