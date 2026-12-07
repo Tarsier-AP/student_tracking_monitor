@@ -6,6 +6,7 @@ use crate::ui::ClassroomManager;
 impl ClassroomManager {
     pub(crate) fn draw_computers(&mut self, ui: &mut egui::Ui) {
         ui.heading("Компьютеры");
+        ui.checkbox(&mut self.show_archived, "Показать архив");
 
         let selected = self.selected_student.and_then(|id| self.data.student(id));
 
@@ -16,6 +17,7 @@ impl ClassroomManager {
             usize,
             usize,
             ComputerAvailability,
+            bool,
             bool,
         )> = self
             .data
@@ -30,6 +32,7 @@ impl ClassroomManager {
                     computer.max_student(),
                     computer.availability(),
                     selected.is_some_and(|student| computer.can_seat(student).is_ok()),
+                    computer.is_archived(),
                 )
             })
             .collect();
@@ -39,7 +42,7 @@ impl ClassroomManager {
             return;
         }
 
-        for (id, name, room, occupied, max, availability, can_assign) in computers {
+        for (id, name, room, occupied, max, availability, can_assign, archived) in computers {
             ui.horizontal(|ui| {
                 ui.label(format!(
                     "{name} ({room}) {occupied}/{max}{}",
@@ -67,6 +70,28 @@ impl ClassroomManager {
 
                 if ui.button("Изменить").clicked() {
                     self.start_computer_edit(id, name.clone(), room.clone(), max);
+                }
+
+                if ui
+                    .button(if archived {
+                        "Вернуть"
+                    } else {
+                        "В архив"
+                    })
+                    .clicked()
+                {
+                    let result = if archived {
+                        self.data.restore_computer(id)
+                    } else {
+                        self.data.archive_computer(id)
+                    };
+                    let message = if archived {
+                        "Компьютер восстановлен"
+                    } else {
+                        "Компьютер в архиве"
+                    };
+
+                    self.report(result, message);
                 }
             });
         }

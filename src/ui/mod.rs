@@ -38,6 +38,7 @@ pub struct ClassroomManager {
     message_is_error: bool,
     computer_edit: Option<ComputerEdit>,
     student_edit: Option<StudentEdit>,
+    show_archived: bool,
 }
 
 impl ClassroomManager {
@@ -77,6 +78,7 @@ impl ClassroomManager {
             selected_computer: None,
             computer_edit: None,
             student_edit: None,
+            show_archived: false,
         }
     }
 

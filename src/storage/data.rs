@@ -459,6 +459,40 @@ impl AppData {
 
         Ok(())
     }
+
+    pub fn archive_student(&mut self, id: StudentId) -> Result<(), String> {
+        let student = self.student_mut(id).ok_or("Студент не найден")?;
+
+        if student.presence_status() != PresenceStatus::Absent {
+            return Err("Сначала освободите студента".into());
+        }
+
+        student.archive();
+        Ok(())
+    }
+
+    pub fn restore_student(&mut self, id: StudentId) -> Result<(), String> {
+        self.student_mut(id).ok_or("Студент не найден")?.restore();
+        Ok(())
+    }
+
+    pub fn archive_computer(&mut self, id: ComputerId) -> Result<(), String> {
+        let computer = self.computer_mut(id).ok_or("Компьютер не найден")?;
+
+        if !computer.students().is_empty() {
+            return Err("Сначала освободите компьютер".into());
+        }
+
+        computer.archive();
+        Ok(())
+    }
+
+    pub fn restore_computer(&mut self, id: ComputerId) -> Result<(), String> {
+        self.computer_mut(id)
+            .ok_or("Компьютер не найден")?
+            .restore();
+        Ok(())
+    }
 }
 
 // MARK: Tests
@@ -952,5 +986,69 @@ mod tests {
         assert_eq!(data.new_user_id(), UserId(2));
         assert_eq!(data.new_student_id(), StudentId(11));
         assert_eq!(data.new_computer_id(), ComputerId(6));
+    }
+
+    #[test]
+    fn archive_student_requires_absent_status() {
+        let mut data = sample_data();
+        let id = StudentId::new(10);
+
+        assert!(data.archive_student(id).is_err());
+
+        data.unassign(id).unwrap();
+        assert!(data.archive_student(id).is_err());
+
+        data.dequeue(id).unwrap();
+        data.archive_student(id).unwrap();
+
+        assert!(data.students[0].is_archived());
+    }
+
+    #[test]
+    fn restore_student_clears_archive_flag() {
+        let mut data = sample_data();
+        let id = StudentId::new(10);
+
+        data.unassign(id).unwrap();
+        data.dequeue(id).unwrap();
+        data.archive_student(id).unwrap();
+        data.restore_student(id).unwrap();
+
+        assert!(!data.students[0].is_archived());
+    }
+
+    #[test]
+    fn archive_computer_requires_no_seated_students() {
+        let mut data = sample_data();
+        let id = ComputerId::new(5);
+
+        assert!(data.archive_computer(id).is_err());
+
+        data.unassign(StudentId::new(10)).unwrap();
+        data.archive_computer(id).unwrap();
+
+        assert!(data.computers[0].is_archived());
+    }
+
+    #[test]
+    fn restore_computer_clears_archive_flag() {
+        let mut data = sample_data();
+        let id = ComputerId::new(5);
+
+        data.unassign(StudentId::new(10)).unwrap();
+        data.archive_computer(id).unwrap();
+        data.restore_computer(id).unwrap();
+
+        assert!(!data.computers[0].is_archived());
+    }
+
+    #[test]
+    fn archive_unknown_ids_fail() {
+        let mut data = sample_data();
+
+        assert!(data.archive_student(StudentId::new(99)).is_err());
+        assert!(data.restore_student(StudentId::new(99)).is_err());
+        assert!(data.archive_computer(ComputerId::new(99)).is_err());
+        assert!(data.restore_computer(ComputerId::new(99)).is_err());
     }
 }
