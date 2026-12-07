@@ -59,6 +59,11 @@ impl RoomLayout {
         self.positions.extend(added);
         Ok(())
     }
+
+    pub fn remove_position(&mut self, computer_id: ComputerId) {
+        self.positions
+            .retain(|position| position.computer_id != computer_id);
+    }
 }
 
 #[cfg(test)]

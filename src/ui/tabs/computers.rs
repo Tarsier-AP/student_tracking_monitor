@@ -9,6 +9,7 @@ impl ClassroomManager {
         ui.checkbox(&mut self.show_archived, "Показать архив");
 
         let selected = self.selected_student.and_then(|id| self.data.student(id));
+        let mut delete = None;
 
         let computers: Vec<(
             ComputerId,
@@ -94,6 +95,13 @@ impl ClassroomManager {
 
                     self.report(result, message);
                 }
+
+                if ui
+                    .add_enabled(occupied == 0, egui::Button::new("Удалить"))
+                    .clicked()
+                {
+                    delete = Some(id);
+                }
             });
         }
 
@@ -102,6 +110,10 @@ impl ClassroomManager {
                 .collapsible(false)
                 .resizable(false)
                 .show(ui.ctx(), |ui| self.draw_computer_edit(ui));
+        }
+
+        if let Some(id) = delete {
+            self.delete_target = Some(crate::ui::DeleteTarget::Computer(id));
         }
     }
 }

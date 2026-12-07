@@ -460,6 +460,8 @@ impl AppData {
         Ok(())
     }
 
+    // MARK: Archive
+
     pub fn archive_student(&mut self, id: StudentId) -> Result<(), String> {
         let student = self.student_mut(id).ok_or("Студент не найден")?;
 
@@ -491,6 +493,44 @@ impl AppData {
         self.computer_mut(id)
             .ok_or("Компьютер не найден")?
             .restore();
+        Ok(())
+    }
+
+    // MARK: Deletion
+
+    pub fn delete_student(&mut self, id: StudentId) -> Result<(), String> {
+        let student = self.student(id).ok_or("Студент не найден")?;
+
+        if student.presence_status() != PresenceStatus::Absent {
+            return Err("Сначала освободите студента".into());
+        }
+
+        let user_id = student.user_id;
+
+        self.students.retain(|student| student.id != id);
+        self.queue.retain(|queue| *queue != id);
+
+        if !self
+            .students
+            .iter()
+            .any(|student| student.user_id == user_id)
+        {
+            self.users.retain(|user| user.id != user_id);
+        }
+
+        Ok(())
+    }
+
+    pub fn delete_computer(&mut self, id: ComputerId) -> Result<(), String> {
+        let computer = self.computer(id).ok_or("Компьютер не найден")?;
+
+        if !computer.students().is_empty() {
+            return Err("Сначала освободите компьютер".into());
+        }
+
+        self.computers.retain(|computer| computer.id != id);
+        self.room_layout.remove_position(id);
+
         Ok(())
     }
 }
@@ -1050,5 +1090,79 @@ mod tests {
         assert!(data.restore_student(StudentId::new(99)).is_err());
         assert!(data.archive_computer(ComputerId::new(99)).is_err());
         assert!(data.restore_computer(ComputerId::new(99)).is_err());
+    }
+
+    #[test]
+    fn delete_student_removes_student_user_and_queue_entry() {
+        let mut data = sample_data();
+        let id = StudentId::new(10);
+
+        data.unassign(id).unwrap();
+        data.dequeue(id).unwrap();
+        data.delete_student(id).unwrap();
+
+        assert!(data.students.is_empty());
+        assert!(data.users.is_empty());
+        assert!(data.queue.is_empty());
+    }
+
+    #[test]
+    fn delete_student_requires_absent_status() {
+        let mut data = sample_data();
+        let id = StudentId::new(10);
+
+        assert!(data.delete_student(id).is_err());
+
+        data.unassign(id).unwrap();
+        assert!(data.delete_student(id).is_err());
+        assert_eq!(data.students.len(), 1);
+    }
+
+    #[test]
+    fn delete_student_keeps_user_shared_with_another_student() {
+        let mut data = sample_data();
+        let other = Student::new(
+            StudentId::new(11),
+            UserId::new(1),
+            String::from("ИС-22"),
+            Vec::new(),
+        )
+        .unwrap();
+        data.students.push(other);
+
+        let id = StudentId::new(10);
+        data.unassign(id).unwrap();
+        data.dequeue(id).unwrap();
+        data.delete_student(id).unwrap();
+
+        assert_eq!(data.users.len(), 1);
+        assert_eq!(data.students.len(), 1);
+    }
+
+    #[test]
+    fn delete_computer_removes_computer_and_layout_position() {
+        let mut data = sample_data();
+
+        data.unassign(StudentId::new(10)).unwrap();
+        data.delete_computer(ComputerId::new(5)).unwrap();
+
+        assert!(data.computers.is_empty());
+        assert!(data.room_layout.positions.is_empty());
+    }
+
+    #[test]
+    fn delete_computer_requires_no_seated_students() {
+        let mut data = sample_data();
+
+        assert!(data.delete_computer(ComputerId::new(5)).is_err());
+        assert_eq!(data.computers.len(), 1);
+    }
+
+    #[test]
+    fn delete_unknown_ids_fail() {
+        let mut data = sample_data();
+
+        assert!(data.delete_student(StudentId::new(99)).is_err());
+        assert!(data.delete_computer(ComputerId::new(99)).is_err());
     }
 }

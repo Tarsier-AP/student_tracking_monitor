@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use eframe::egui;
 
-use crate::models::{ComputerId, StudentId};
+use crate::models::{ComputerId, Student, StudentId};
 use crate::storage::data::AppData;
 use crate::storage::json::save_json;
 use tabs::Tab;
@@ -20,6 +20,12 @@ struct StudentEdit {
     id: StudentId,
     name: String,
     group: String,
+}
+
+#[derive(Clone, Copy)]
+enum DeleteTarget {
+    Student(StudentId),
+    Computer(ComputerId),
 }
 
 pub struct ClassroomManager {
@@ -39,6 +45,7 @@ pub struct ClassroomManager {
     computer_edit: Option<ComputerEdit>,
     student_edit: Option<StudentEdit>,
     show_archived: bool,
+    delete_target: Option<DeleteTarget>,
 }
 
 impl ClassroomManager {
@@ -79,6 +86,7 @@ impl ClassroomManager {
             computer_edit: None,
             student_edit: None,
             show_archived: false,
+            delete_target: None,
         }
     }
 
@@ -313,6 +321,33 @@ impl ClassroomManager {
         } else {
             self.student_edit = Some(edit);
         }
+    }
+
+    fn draw_delete_confirm(&mut self, ui: &mut egui::Ui) {
+        let Some(target) = self.delete_target else {
+            return;
+        };
+
+        egui::Window::new("Подтверждение удаления")
+            .collapsible(false)
+            .resizable(false)
+            .show(ui.ctx(), |ui| {
+                ui.label("Удаление необратимо.");
+                ui.horizontal(|ui| {
+                    if ui.button("Удалить").clicked() {
+                        let result = match target {
+                            DeleteTarget::Student(id) => self.data.delete_student(id),
+                            DeleteTarget::Computer(id) => self.data.archive_computer(id),
+                        };
+                        self.report(result, "Удалено");
+                        self.delete_target = None;
+                    }
+
+                    if ui.button("Отмена").clicked() {
+                        self.delete_target = None;
+                    }
+                });
+            });
     }
 }
 

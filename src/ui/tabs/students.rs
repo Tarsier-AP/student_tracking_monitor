@@ -1,3 +1,4 @@
+use crate::models::PresenceStatus;
 use crate::ui::ClassroomManager;
 
 impl ClassroomManager {
@@ -15,6 +16,7 @@ impl ClassroomManager {
         let mut clicked = None;
         let mut edit = None;
         let mut archive = None;
+        let mut delete = None;
 
         for student in &self.data.students {
             if student.is_archived() && !self.show_archived {
@@ -52,6 +54,20 @@ impl ClassroomManager {
                     .clicked()
                 {
                     archive = Some((student.id, archived));
+                }
+
+                if let Some(id) = delete {
+                    self.delete_target = Some(crate::ui::DeleteTarget::Student(id));
+                }
+
+                if ui
+                    .add_enabled(
+                        student.presence_status() == PresenceStatus::Absent,
+                        egui::Button::new("Удалить"),
+                    )
+                    .clicked()
+                {
+                    delete = Some(student.id);
                 }
             });
         }
