@@ -306,7 +306,7 @@ impl AppData {
 
     pub fn can_enqueue(&self, id: StudentId) -> bool {
         self.student(id).is_some_and(|student| {
-            !student.is_archived() && student.presence_status() != PresenceStatus::AtComputer
+            !student.is_archived() && student.presence_status() == PresenceStatus::Absent
         })
     }
 
@@ -673,14 +673,6 @@ impl AppData {
 
         self.students.retain(|student| student.id != id);
         self.queue.retain(|queue| *queue != id);
-
-        if !self
-            .students
-            .iter()
-            .any(|student| student.user_id == user_id)
-        {
-            self.users.retain(|user| user.id != user_id);
-        }
 
         let referenced_by_notes = self
             .notes
@@ -1281,9 +1273,10 @@ mod tests {
 
         data.unassign(id).unwrap();
         data.dequeue(id).unwrap();
+        data.notes.clear();
+
         data.delete_student(id).unwrap();
 
-        data.notes.clear();
 
         assert!(data.students.is_empty());
         assert!(data.users.is_empty());
