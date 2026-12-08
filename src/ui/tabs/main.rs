@@ -158,12 +158,21 @@ impl<'a> MapView<'a> {
     }
 }
 
-fn draw_cells(ui: &mut egui::Ui, map: &MapView, selected: &mut Option<ComputerId>) {
+fn draw_cells(
+    ui: &mut egui::Ui,
+    map: &MapView,
+    selected: &mut Option<ComputerId>,
+    moved: &mut Option<(ComputerId, u64, u64)>,
+) {
+    let dragging = egui::DragAndDrop::has_payload_of_type::<ComputerId>(ui.ctx());
+    let rows = map.rows + u64::from(dragging);
+    let columns = map.columns + u64::from(dragging);
+
     egui::Grid::new("classroom_map")
         .spacing([8.0, 8.0])
         .show(ui, |ui| {
-            for grid_y in 0..map.rows {
-                for grid_x in 0..map.columns {
+            for grid_y in 0..rows {
+                for grid_x in 0..columns {
                     match map.get(grid_x, grid_y) {
                         Some(cell) => {
                             let label = if *selected == Some(cell.computer.id) {
@@ -172,23 +181,35 @@ fn draw_cells(ui: &mut egui::Ui, map: &MapView, selected: &mut Option<ComputerId
                                 cell.computer.name.clone()
                             };
 
-                            let response = ui.add_sized(
-                                [110.0, 70.0],
-                                egui::Button::new(label).fill(cell.color),
-                            );
+                            let id = cell.computer.id;
 
-                            if response.clicked() {
-                                *selected = Some(cell.computer.id);
+                            let drag =
+                                ui.dnd_drag_source(egui::Id::new(("computer", id.0)), id, |ui| {
+                                    ui.add_sized(
+                                        [110.0, 70.0],
+                                        egui::Button::new(label).fill(cell.color),
+                                    )
+                                });
+
+                            if drag.inner.clicked() {
+                                *selected = Some(id);
                             }
 
-                            response.on_hover_ui(|ui| map.draw_tooltip(ui, cell.computer));
+                            drag.inner
+                                .on_hover_ui(|ui| map.draw_tooltip(ui, cell.computer));
                         }
                         None => {
-                            let response =
-                                ui.add_sized([110.0, 70.0], egui::Button::new("").frame(false));
+                            let (inner, dropped) =
+                                ui.dnd_drop_zone::<ComputerId, _>(egui::Frame::NONE, |ui| {
+                                    ui.add_sized([110.0, 70.0], egui::Button::new("").frame(false))
+                                });
 
-                            if response.clicked() {
+                            if inner.inner.clicked() {
                                 *selected = None;
+                            }
+
+                            if let Some(id) = dropped {
+                                *moved = Some((*id, grid_x, grid_y));
                             }
                         }
                     }
@@ -204,13 +225,22 @@ impl ClassroomManager {
         ui.heading("Карта класса");
 
         let mut selected = self.selected_computer;
+        let mut moved = None;
 
         {
             let map = MapView::build(self);
-            draw_cells(ui, &map, &mut selected);
+            draw_cells(ui, &map, &mut selected, &mut moved);
         }
 
         self.selected_computer = selected;
+
+        if let Some((computer_id, grid_x, grid_y)) = moved {
+            let result = self
+                .data
+                .room_layout
+                .move_position(computer_id, grid_x, grid_y);
+            self.report(result, "Компьютер перемещён");
+        }
 
         ui.separator();
 

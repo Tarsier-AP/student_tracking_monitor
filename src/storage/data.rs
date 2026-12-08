@@ -1277,7 +1277,6 @@ mod tests {
 
         data.delete_student(id).unwrap();
 
-
         assert!(data.students.is_empty());
         assert!(data.users.is_empty());
         assert!(data.queue.is_empty());
