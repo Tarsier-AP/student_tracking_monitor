@@ -530,6 +530,7 @@ impl eframe::App for ClassroomManager {
                     }
                 });
 
+                self.draw_delete_confirm(ui);
                 ui.separator();
             }
 
