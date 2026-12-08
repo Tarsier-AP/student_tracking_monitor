@@ -549,7 +549,7 @@ impl AppData {
     }
 
     fn user_index(&self, id: UserId) -> Option<usize> {
-        self.notes
+        self.users
             .binary_search_by_key(&id.0, |user| user.id.0)
             .ok()
     }
@@ -1663,7 +1663,7 @@ mod tests {
 
     #[test]
     fn user_index_finds_first_last_and_missing() {
-        let mut data = sample_data();
+        let mut data = AppData::default();
         for id in 1..=5 {
             data.users
                 .push(User::new(UserId::new(id), "Пётр Петров".into(), Role::Mentor).unwrap());
