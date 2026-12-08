@@ -530,8 +530,6 @@ impl eframe::App for ClassroomManager {
                     }
                 });
 
-                self.draw_delete_confirm(ui);
-                ui.separator();
             }
 
             egui::ScrollArea::vertical()
@@ -544,6 +542,8 @@ impl eframe::App for ClassroomManager {
                     Tab::Queue => self.draw_queue(ui),
                 });
         });
+                        self.draw_delete_confirm(ui);
+
     }
 }
 
