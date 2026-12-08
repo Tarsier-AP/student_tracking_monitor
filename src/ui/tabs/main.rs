@@ -183,13 +183,16 @@ fn draw_cells(
 
                             let id = cell.computer.id;
 
-                            let drag =
-                                ui.dnd_drag_source(egui::Id::new(("computer", id.0)), id, |ui| {
+                            let drag = ui.dnd_drag_source(
+                                egui::Id::unique(("computer", id.0)),
+                                id,
+                                |ui| {
                                     ui.add_sized(
                                         [110.0, 70.0],
                                         egui::Button::new(label).fill(cell.color),
                                     )
-                                });
+                                },
+                            );
 
                             if drag.inner.clicked() {
                                 *selected = Some(id);

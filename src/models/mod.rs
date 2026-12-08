@@ -4,6 +4,7 @@ macro_rules! id_type {
         pub struct $name(pub u64);
 
         impl $name {
+            #[cfg(test)]
             pub fn new(value: u64) -> Self {
                 Self(value)
             }

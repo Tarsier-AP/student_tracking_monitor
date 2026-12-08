@@ -3,13 +3,13 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 
 use crate::logic::{assignment, layout, queue};
 use crate::models::note::{MAX_MESSAGE_LEN, MessageId};
 use crate::models::{
     Computer, ComputerId, ComputerPosition, Note, PresenceStatus, Role, RoomLayout, Student,
-    StudentId, User, UserId, user,
+    StudentId, User, UserId,
 };
 
 use crate::storage::json::load_json_or_default;
@@ -115,11 +115,23 @@ impl AppData {
             return Err(String::from("Пользователи с одинаковым id"));
         }
 
+        for pair in self.users.windows(2) {
+            if pair[0].id.0 >= pair[1].id.0 {
+                return Err(String::from("Пользователи с не возрастным id"));
+            }
+        }
+
         let student_ids: HashSet<StudentId> =
             self.students.iter().map(|student| student.id).collect();
 
         if student_ids.len() != self.students.len() {
             return Err(String::from("Студенты с одинаковым id"));
+        }
+
+        for pair in self.students.windows(2) {
+            if pair[0].id.0 >= pair[1].id.0 {
+                return Err(String::from("Студенты с не возрастным id"));
+            }
         }
 
         for student in &self.students {
@@ -167,6 +179,12 @@ impl AppData {
 
         if computer_ids.len() != self.computers.len() {
             return Err(String::from("Компьютеры с одинаковым id"));
+        }
+
+        for pair in self.computers.windows(2) {
+            if pair[0].id.0 >= pair[1].id.0 {
+                return Err(String::from("Компьютеры с не возрастным id"));
+            }
         }
 
         let mut assigned = HashSet::new();
@@ -282,19 +300,21 @@ impl AppData {
     // MARK: Lookup
 
     pub fn student_mut(&mut self, id: StudentId) -> Option<&mut Student> {
-        self.students.iter_mut().find(|student| student.id == id)
+        self.student_index(id)
+            .map(|index| &mut self.students[index])
     }
 
     pub fn student(&self, id: StudentId) -> Option<&Student> {
-        self.students.iter().find(|student| student.id == id)
+        self.student_index(id).map(|index| &self.students[index])
     }
 
     pub fn computer(&self, id: ComputerId) -> Option<&Computer> {
-        self.computers.iter().find(|computer| computer.id == id)
+        self.computer_index(id).map(|index| &self.computers[index])
     }
 
     pub fn computer_mut(&mut self, id: ComputerId) -> Option<&mut Computer> {
-        self.computers.iter_mut().find(|computer| computer.id == id)
+        self.computer_index(id)
+            .map(|index| &mut self.computers[index])
     }
 
     pub fn is_queued(&self, id: StudentId) -> bool {
@@ -340,15 +360,9 @@ impl AppData {
     // MARK: Scenarios
 
     pub fn assign(&mut self, student_id: StudentId, computer_id: ComputerId) -> Result<(), String> {
-        let student = self
-            .students
-            .iter()
-            .position(|student| student.id == student_id)
-            .ok_or("Студент не найден")?;
+        let student = self.student_index(student_id).ok_or("Студент не найден")?;
         let computer = self
-            .computers
-            .iter()
-            .position(|computer| computer.id == computer_id)
+            .computer_index(computer_id)
             .ok_or("Компьютер не найден")?;
 
         assignment::assign_student(
@@ -359,11 +373,7 @@ impl AppData {
     }
 
     pub fn unassign(&mut self, student_id: StudentId) -> Result<(), String> {
-        let student = self
-            .students
-            .iter()
-            .position(|student| student.id == student_id)
-            .ok_or("Студент не найден")?;
+        let student = self.student_index(student_id).ok_or("Студент не найден")?;
         let computer = self
             .computers
             .iter()
@@ -378,11 +388,7 @@ impl AppData {
     }
 
     pub fn enqueue(&mut self, student_id: StudentId) -> Result<(), String> {
-        let index = self
-            .students
-            .iter()
-            .position(|student| student.id == student_id)
-            .ok_or("Студент не найден")?;
+        let index = self.student_index(student_id).ok_or("Студент не найден")?;
         let student = &self.students[index];
 
         if student.is_archived() {
@@ -473,9 +479,7 @@ impl AppData {
 
     pub fn toggle_computer(&mut self, id: ComputerId) -> Result<(), String> {
         let index = self
-            .computers
-            .iter()
-            .position(|c| c.id == id)
+            .computer_index(id)
             .ok_or_else(|| "Компьютер не найден".to_string())?;
         let data = self;
         data.computers[index].toggle(&mut data.students, &mut data.queue)
@@ -499,17 +503,9 @@ impl AppData {
         full_name: String,
         group: String,
     ) -> Result<(), String> {
-        let student = self
-            .students
-            .iter()
-            .position(|student| student.id == id)
-            .ok_or("Студент не найден")?;
+        let student = self.student_index(id).ok_or("Студент не найден")?;
         let user_id = self.students[student].user_id;
-        let user = self
-            .users
-            .iter()
-            .position(|user| user.id == user_id)
-            .ok_or("Пользователь не найден")?;
+        let user = self.user_index(user_id).ok_or("Пользователь не найден")?;
 
         let mut candidate_user = self.users[user].clone();
         candidate_user.set_full_name(full_name.trim().to_owned())?;
@@ -526,22 +522,36 @@ impl AppData {
     // MARK: Notes
 
     pub fn set_current_user(&mut self, id: UserId) -> Result<(), String> {
-        let user = self
-            .users
-            .iter()
-            .find(|user| user.id == id)
-            .ok_or("Пользователь не найден")?;
+        let index = self.user_index(id).ok_or("Пользователь не найден")?;
 
-        if user.is_archived {
+        if self.users[index].is_archived {
             return Err("Пользователь в архиве".into());
         }
 
-        if user.role == Role::Student {
+        if self.users[index].role == Role::Student {
             return Err("Студент не может быть автором заметки".into());
         }
 
         self.current_user = Some(id);
         Ok(())
+    }
+
+    fn student_index(&self, id: StudentId) -> Option<usize> {
+        self.students
+            .binary_search_by_key(&id.0, |student| student.id.0)
+            .ok()
+    }
+
+    fn computer_index(&self, id: ComputerId) -> Option<usize> {
+        self.computers
+            .binary_search_by_key(&id.0, |computer| computer.id.0)
+            .ok()
+    }
+
+    fn user_index(&self, id: UserId) -> Option<usize> {
+        self.notes
+            .binary_search_by_key(&id.0, |user| user.id.0)
+            .ok()
     }
 
     fn note_index(&self, id: MessageId) -> Option<usize> {
@@ -558,27 +568,19 @@ impl AppData {
     ) -> Result<MessageId, String> {
         let sent_by = self.current_user.ok_or("Текущий пользователь не выбран")?;
 
-        let author = self
-            .users
-            .iter()
-            .find(|user| user.id == sent_by)
-            .ok_or("Автор не найден")?;
-
-        if author.is_archived {
+        let author_index = self.user_index(sent_by).ok_or("Автор не найден")?;
+        
+        if self.users[author_index].is_archived {
             return Err("Автор в архиве".into());
         }
 
-        if author.role == Role::Student {
+        if self.users[author_index].role == Role::Student {
             return Err("Студент не может быть автором заметки".into());
         }
 
-        let recipient = self
-            .users
-            .iter()
-            .find(|user| user.id == sent_to)
-            .ok_or("Получатель не найден")?;
+        let recipient_index = self.user_index(sent_to).ok_or("Получатель не найден")?;
 
-        if recipient.is_archived {
+        if self.users[recipient_index].is_archived {
             return Err("Получатель в архиве".into());
         }
 
@@ -1405,11 +1407,8 @@ mod tests {
         );
 
         let recipient = data.add_user(String::from("Пётр"), Role::Mentor).unwrap();
-        data.users
-            .iter_mut()
-            .find(|user| user.id == recipient)
-            .unwrap()
-            .archive();
+        let index = data.user_index(recipient).unwrap();
+        data.users[index].archive();
 
         assert!(
             data.add_note(recipient, String::from("Текст"), later())
@@ -1585,5 +1584,93 @@ mod tests {
         assert!(data.students.is_empty());
         assert_eq!(data.users.len(), 1);
         assert_eq!(data.notes.len(), 1);
+    }
+
+    #[test]
+    fn validation_rejects_unsorted_user_ids() {
+        let mut data = sample_data();
+        data.users
+            .push(User::new(UserId::new(0), "Акакий Акакиевич".into(), Role::Mentor).unwrap());
+
+        assert!(data.validate().is_err());
+    }
+
+    #[test]
+    fn validation_rejects_unsorted_student_ids() {
+        let mut data = sample_data();
+        data.students.push(
+            Student::new(
+                StudentId::new(9),
+                UserId::new(1),
+                "ИС-21".into(),
+                Vec::new(),
+            )
+            .unwrap(),
+        );
+
+        assert!(data.validate().is_err());
+    }
+
+    #[test]
+    fn validation_rejects_unsorted_computer_ids() {
+        let mut data = sample_data();
+        data.computers.push(
+            Computer::new(
+                ComputerId::new(4),
+                "PC-04".into(),
+                "Аудитория 101".into(),
+                2,
+            )
+            .unwrap(),
+        );
+
+        assert!(data.validate().is_err());
+    }
+
+    #[test]
+    fn student_index_finds_first_last_and_missing() {
+        let mut data = sample_data();
+        for id in 11..=20 {
+            data.students.push(
+                Student::new(
+                    StudentId::new(id),
+                    UserId::new(1),
+                    "ИС-22".into(),
+                    Vec::new(),
+                )
+                .unwrap(),
+            );
+        }
+
+        assert_eq!(data.student_index(StudentId::new(10)), Some(0));
+        assert_eq!(data.student_index(StudentId::new(20)), Some(10));
+        assert_eq!(data.student_index(StudentId::new(99)), None);
+    }
+
+    #[test]
+    fn computer_index_finds_first_last_and_missing() {
+        let mut data = sample_data();
+        for id in 6..=10 {
+            data.computers.push(
+                Computer::new(ComputerId::new(id), format!("PC-{id}"), "101".into(), 1).unwrap(),
+            );
+        }
+
+        assert_eq!(data.computer_index(ComputerId::new(5)), Some(0));
+        assert_eq!(data.computer_index(ComputerId::new(10)), Some(5));
+        assert_eq!(data.computer_index(ComputerId::new(99)), None);
+    }
+
+    #[test]
+    fn user_index_finds_first_last_and_missing() {
+        let mut data = sample_data();
+        for id in 1..=5 {
+            data.users
+                .push(User::new(UserId::new(id), "Пётр Петров".into(), Role::Mentor).unwrap());
+        }
+
+        assert_eq!(data.user_index(UserId::new(1)), Some(0));
+        assert_eq!(data.user_index(UserId::new(5)), Some(4));
+        assert_eq!(data.user_index(UserId::new(99)), None);
     }
 }

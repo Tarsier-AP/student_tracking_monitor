@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use eframe::egui;
 
 use crate::models::note::MessageId;
-use crate::models::{ComputerId, Role, Student, StudentId, UserId};
+use crate::models::{ComputerId, Role, StudentId, UserId};
 use crate::storage::data::AppData;
 use crate::storage::json::save_json;
 use tabs::Tab;
@@ -529,7 +529,6 @@ impl eframe::App for ClassroomManager {
                         self.report(result, "Студент убран из очереди");
                     }
                 });
-
             }
 
             egui::ScrollArea::vertical()
@@ -542,8 +541,7 @@ impl eframe::App for ClassroomManager {
                     Tab::Queue => self.draw_queue(ui),
                 });
         });
-                        self.draw_delete_confirm(ui);
-
+        self.draw_delete_confirm(ui);
     }
 }
 
