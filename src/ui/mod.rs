@@ -1,16 +1,39 @@
 mod tabs;
 
+use chrono::Utc;
 use std::path::PathBuf;
 
 use eframe::egui;
 
-use crate::logic::layout;
-use crate::models::{
-    Computer, ComputerId, ComputerPosition, PresenceStatus, Role, Student, StudentId, User,
-};
+use crate::models::note::MessageId;
+use crate::models::{ComputerId, Role, StudentId, UserId};
 use crate::storage::data::AppData;
 use crate::storage::json::save_json;
 use tabs::Tab;
+
+struct ComputerEdit {
+    id: ComputerId,
+    name: String,
+    room: String,
+    seats: usize,
+}
+
+struct StudentEdit {
+    id: StudentId,
+    name: String,
+    group: String,
+}
+
+struct NoteEdit {
+    id: MessageId,
+    message: String,
+}
+
+#[derive(Clone, Copy)]
+enum DeleteTarget {
+    Student(StudentId),
+    Computer(ComputerId),
+}
 
 pub struct ClassroomManager {
     data: AppData,
@@ -26,6 +49,15 @@ pub struct ClassroomManager {
     tab: Tab,
     message: Option<String>,
     message_is_error: bool,
+    computer_edit: Option<ComputerEdit>,
+    student_edit: Option<StudentEdit>,
+    note_edit: Option<NoteEdit>,
+    show_archived: bool,
+    delete_target: Option<DeleteTarget>,
+    user_name: String,
+    note_text: String,
+    notes_limit: usize,
+    user_role: Role,
 }
 
 impl ClassroomManager {
@@ -63,6 +95,15 @@ impl ClassroomManager {
             message: None,
             message_is_error: false,
             selected_computer: None,
+            computer_edit: None,
+            student_edit: None,
+            show_archived: false,
+            delete_target: None,
+            user_name: String::new(),
+            user_role: Role::Mentor,
+            note_text: String::new(),
+            notes_limit: 50,
+            note_edit: None,
         }
     }
 
@@ -103,21 +144,39 @@ impl ClassroomManager {
     }
 
     fn add_student(&mut self) -> Result<(), String> {
-        self.data.add_student(self.name.clone(), self.group.clone())?;
+        self.data
+            .add_student(self.name.clone(), self.group.clone())?;
+
         self.name.clear();
         self.group.clear();
+
         Ok(())
     }
 
     fn add_computer(&mut self) -> Result<(), String> {
         self.data.add_computer(
-            self.computer_name.clone(), 
-            self.computer_room.clone(), 
-            self.seats
+            self.computer_name.clone(),
+            self.computer_room.clone(),
+            self.seats,
         )?;
+
         self.computer_name.clear();
         self.computer_room.clear();
         self.seats = 1;
+
+        Ok(())
+    }
+
+    fn add_user(&mut self) -> Result<(), String> {
+        self.data.add_user(self.user_name.clone(), self.user_role)?;
+        self.user_name.clear();
+        Ok(())
+    }
+
+    fn add_note(&mut self, recipient: UserId) -> Result<(), String> {
+        self.data
+            .add_note(recipient, self.note_text.clone(), Utc::now())?;
+        self.note_text.clear();
         Ok(())
     }
 
@@ -145,18 +204,6 @@ impl ClassroomManager {
     fn dequeue_selected(&mut self) -> Result<(), String> {
         self.data
             .dequeue(self.selected_student.ok_or("Студент не выбран")?)
-    }
-
-    fn toggle_by_id(&mut self, computer_id: ComputerId) -> Result<(), String> {
-        let index = self
-            .data
-            .computers
-            .iter()
-            .position(|computer| computer.id == computer_id)
-            .ok_or("Компьютер не найден")?;
-
-        let data = &mut self.data;
-        data.computers[index].toggle(&mut data.students, &mut data.queue)
     }
 
     fn draw_student_form(&mut self, ui: &mut egui::Ui) {
@@ -203,6 +250,198 @@ impl ClassroomManager {
             self.report(result, "Компьютер добавлен");
         }
     }
+
+    fn start_computer_edit(&mut self, id: ComputerId, name: String, room: String, seats: usize) {
+        self.computer_edit = Some(ComputerEdit {
+            id,
+            name,
+            room,
+            seats,
+        });
+    }
+
+    fn draw_computer_edit(&mut self, ui: &mut egui::Ui) {
+        let Some(mut edit) = self.computer_edit.take() else {
+            return;
+        };
+
+        ui.horizontal(|ui| {
+            ui.label("Имя");
+            ui.text_edit_singleline(&mut edit.name);
+        });
+        ui.horizontal(|ui| {
+            ui.label("Аудитория");
+            ui.text_edit_singleline(&mut edit.room);
+        });
+        ui.horizontal(|ui| {
+            ui.label("Мест");
+            ui.add(egui::DragValue::new(&mut edit.seats).range(1..=99));
+        });
+
+        let mut save = false;
+        let mut cancel = false;
+
+        ui.horizontal(|ui| {
+            save = ui.button("Сохранить").clicked();
+            cancel = ui.button("Отмена").clicked();
+        });
+
+        if cancel {
+            return;
+        }
+
+        if save {
+            let result = self.data.update_computer(
+                edit.id,
+                edit.name.clone(),
+                edit.room.clone(),
+                edit.seats,
+            );
+
+            if result.is_err() {
+                self.computer_edit = Some(edit);
+            }
+
+            self.report(result, "Компьютер обновлён");
+        } else {
+            self.computer_edit = Some(edit);
+        }
+    }
+
+    fn start_student_edit(&mut self, id: StudentId, name: String, group: String) {
+        self.student_edit = Some(StudentEdit { id, name, group });
+    }
+
+    fn draw_student_edit(&mut self, ui: &mut egui::Ui) {
+        let Some(mut edit) = self.student_edit.take() else {
+            return;
+        };
+
+        ui.horizontal(|ui| {
+            ui.label("ФИО");
+            ui.text_edit_singleline(&mut edit.name);
+        });
+        ui.horizontal(|ui| {
+            ui.label("Группа");
+            ui.text_edit_singleline(&mut edit.group);
+        });
+
+        let mut save = false;
+        let mut cancel = false;
+
+        ui.horizontal(|ui| {
+            save = ui.button("Сохранить").clicked();
+            cancel = ui.button("Отмена").clicked();
+        });
+
+        if cancel {
+            return;
+        }
+
+        if save {
+            let result = self
+                .data
+                .update_student(edit.id, edit.name.clone(), edit.group.clone());
+
+            if result.is_err() {
+                self.student_edit = Some(edit);
+            }
+
+            self.report(result, "Студент обновлён");
+        } else {
+            self.student_edit = Some(edit);
+        }
+    }
+
+    fn start_note_edit(&mut self, id: MessageId, message: String) {
+        self.note_edit = Some(NoteEdit { id, message });
+    }
+
+    fn draw_note_edit(&mut self, ui: &mut egui::Ui) {
+        let Some(mut edit) = self.note_edit.take() else {
+            return;
+        };
+
+        ui.add(egui::TextEdit::multiline(&mut edit.message));
+
+        let mut save = false;
+        let mut cancel = false;
+
+        ui.horizontal(|ui| {
+            save = ui.button("Сохранить").clicked();
+            cancel = ui.button("Отмена").clicked();
+        });
+
+        if cancel {
+            return;
+        }
+
+        if save {
+            let result = self
+                .data
+                .edit_note(edit.id, edit.message.clone(), Utc::now());
+
+            if result.is_err() {
+                self.note_edit = Some(edit);
+            }
+
+            self.report(result, "Заметка обновлена");
+        } else {
+            self.note_edit = Some(edit);
+        }
+    }
+
+    fn draw_user_form(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Новый пользователь");
+
+        ui.label("ФИО");
+        ui.text_edit_singleline(&mut self.user_name);
+
+        egui::ComboBox::from_id_salt("user_role")
+            .selected_text(role_label(self.user_role))
+            .show_ui(ui, |ui| {
+                for role in [Role::Mentor, Role::Supervisor, Role::Admin] {
+                    ui.selectable_value(&mut self.user_role, role, role_label(role));
+                }
+            });
+
+        let can_add = !self.user_name.trim().is_empty();
+
+        if ui
+            .add_enabled(can_add, egui::Button::new("Добавить пользователя"))
+            .clicked()
+        {
+            let result = self.add_user();
+            self.report(result, "Пользователь добавлен");
+        }
+    }
+
+    fn draw_delete_confirm(&mut self, ui: &mut egui::Ui) {
+        let Some(target) = self.delete_target else {
+            return;
+        };
+
+        egui::Window::new("Подтверждение удаления")
+            .collapsible(false)
+            .resizable(false)
+            .show(ui.ctx(), |ui| {
+                ui.label("Удаление необратимо.");
+                ui.horizontal(|ui| {
+                    if ui.button("Удалить").clicked() {
+                        let result = match target {
+                            DeleteTarget::Student(id) => self.data.delete_student(id),
+                            DeleteTarget::Computer(id) => self.data.delete_computer(id),
+                        };
+                        self.report(result, "Удалено");
+                        self.delete_target = None;
+                    }
+
+                    if ui.button("Отмена").clicked() {
+                        self.delete_target = None;
+                    }
+                });
+            });
+    }
 }
 
 impl eframe::App for ClassroomManager {
@@ -245,7 +484,11 @@ impl eframe::App for ClassroomManager {
         if self.tab == Tab::Students {
             egui::Panel::right("forms")
                 .default_size(260.0)
-                .show(ui, |ui| self.draw_student_form(ui));
+                .show(ui, |ui| {
+                    self.draw_student_form(ui);
+                    ui.separator();
+                    self.draw_user_form(ui);
+                });
         } else if self.tab == Tab::Computers {
             egui::Panel::right("forms")
                 .default_size(260.0)
@@ -253,30 +496,10 @@ impl eframe::App for ClassroomManager {
         }
 
         egui::CentralPanel::default().show(ui, |ui| {
-            let (can_enqueue, can_unassign, can_dequeue) = {
-                let selected_student = self
-                    .selected_student
-                    .and_then(|id| self.data.students.iter().find(|student| student.id == id));
-
-                let can_enqueue = selected_student
-                    .map(|student| {
-                        !student.is_archived()
-                            && student.presence_status() != PresenceStatus::AtComputer
-                            && !self.data.queue.contains(&student.id)
-                    })
-                    .unwrap_or(false);
-
-                let can_unassign = selected_student
-                    .map(|student| student.presence_status() == PresenceStatus::AtComputer)
-                    .unwrap_or(false);
-
-                let can_dequeue = self
-                    .selected_student
-                    .map(|id| self.data.queue.contains(&id))
-                    .unwrap_or(false);
-
-                (can_enqueue, can_unassign, can_dequeue)
-            };
+            let selected = self.selected_student;
+            let can_enqueue = selected.is_some_and(|id| self.data.can_enqueue(id));
+            let can_unassign = selected.is_some_and(|id| self.data.can_unassign(id));
+            let can_dequeue = selected.is_some_and(|id| self.data.can_dequeue(id));
 
             if matches!(self.tab, Tab::Students | Tab::Queue) {
                 ui.horizontal(|ui| {
@@ -306,8 +529,6 @@ impl eframe::App for ClassroomManager {
                         self.report(result, "Студент убран из очереди");
                     }
                 });
-
-                ui.separator();
             }
 
             egui::ScrollArea::vertical()
@@ -320,5 +541,15 @@ impl eframe::App for ClassroomManager {
                     Tab::Queue => self.draw_queue(ui),
                 });
         });
+        self.draw_delete_confirm(ui);
+    }
+}
+
+fn role_label(role: Role) -> &'static str {
+    match role {
+        Role::Admin => "Администратор",
+        Role::Supervisor => "Руководитель",
+        Role::Mentor => "Ментор",
+        Role::Student => "Студент",
     }
 }
