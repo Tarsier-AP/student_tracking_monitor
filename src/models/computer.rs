@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
 
 use super::{PresenceStatus, Student, StudentId};
 use serde::{Deserialize, Serialize};
@@ -237,27 +237,29 @@ impl Computer {
         students: &mut [Student],
         queue: &mut VecDeque<StudentId>,
     ) -> Result<(), String> {
-        let indexes: HashMap<StudentId, usize> = students
-            .iter()
-            .enumerate()
-            .map(|(index, student)| (student.id, index))
-            .collect();
-        let queued: HashSet<StudentId> = queue.iter().copied().collect();
-
         for student_id in &self.current_students {
-            let index = *indexes.get(student_id).ok_or("Студент не найден")?;
+            let index = match students
+                .binary_search_by_key(&student_id.0, |student| student.id.0)
+            {
+                Ok(index) => index,
+                Err(_) => return Err(String::from("Студент не найден")),
+            };
+
+            if students[index].presence_status() == PresenceStatus::Waiting {
+                return Err("Студент уже в очереди".into());
+            }
 
             if students[index].presence_status() != PresenceStatus::AtComputer {
                 return Err("Неверный статус студента".into());
             }
-
-            if queued.contains(student_id) {
-                return Err("Студент уже в очереди".into());
-            }
         }
 
         for student_id in &self.current_students {
-            students[indexes[student_id]].join_queue();
+            let index = students
+                .binary_search_by_key(&student_id.0, |student| student.id.0)
+                .unwrap();
+
+            students[index].join_queue();
             queue.push_back(*student_id);
         }
 
@@ -623,6 +625,63 @@ mod tests {
         assert!(computer.students().is_empty());
         assert_eq!(students[0].presence_status(), PresenceStatus::Waiting);
         assert_eq!(queue, VecDeque::from([StudentId::new(1)]));
+    }
+
+    #[test]
+    fn offline_sends_only_seated_students_to_queue() {
+        let mut computer = create_computer();
+        let mut students = [
+            Student::new(
+                StudentId::new(1),
+                crate::models::UserId::new(1),
+                String::from("ИС-21"),
+                Vec::new(),
+            )
+            .unwrap(),
+            Student::new(
+                StudentId::new(2),
+                crate::models::UserId::new(2),
+                String::from("ИС-21"),
+                Vec::new(),
+            )
+            .unwrap(),
+            Student::new(
+                StudentId::new(3),
+                crate::models::UserId::new(3),
+                String::from("ИС-21"),
+                Vec::new(),
+            )
+            .unwrap(),
+            Student::new(
+                StudentId::new(4),
+                crate::models::UserId::new(4),
+                String::from("ИС-21"),
+                Vec::new(),
+            )
+            .unwrap(),
+            Student::new(
+                StudentId::new(5),
+                crate::models::UserId::new(5),
+                String::from("ИС-21"),
+                Vec::new(),
+            )
+            .unwrap(),
+        ];
+
+        computer.seat(&mut students[0]).unwrap();
+        computer.seat(&mut students[1]).unwrap();
+
+        let mut queue = VecDeque::new();
+        computer.toggle(&mut students, &mut queue).unwrap();
+
+        assert_eq!(computer.availability(), ComputerAvailability::Offline);
+        assert!(computer.students().is_empty());
+        assert_eq!(queue, VecDeque::from([StudentId::new(1), StudentId::new(2)]));
+        assert_eq!(students[0].presence_status(), PresenceStatus::Waiting);
+        assert_eq!(students[1].presence_status(), PresenceStatus::Waiting);
+        assert_eq!(students[2].presence_status(), PresenceStatus::Absent);
+        assert_eq!(students[3].presence_status(), PresenceStatus::Absent);
+        assert_eq!(students[4].presence_status(), PresenceStatus::Absent);
     }
 
     #[test]
