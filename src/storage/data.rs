@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use chrono::{DateTime, Utc};
 
 use crate::logic::{assignment, layout, queue};
-use crate::models::note::{MAX_MESSAGE_LEN, MessageId};
+use crate::models::note::MessageId;
 use crate::models::student::{TaskStatus, parse_repositories, parse_task};
 use crate::models::{
     Computer, ComputerAvailability, ComputerDetails, ComputerId, ComputerPosition, Note,
@@ -811,7 +811,7 @@ impl AppData {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::note::MessageId;
+    use crate::models::note::{MAX_MESSAGE_LEN, MessageId};
     use crate::models::student::{Task, TaskStatus};
     use crate::models::{
         ComputerAvailability, ComputerPosition, Note, PresenceStatus, Role, StudentId, UserId,

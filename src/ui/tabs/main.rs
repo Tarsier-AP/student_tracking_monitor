@@ -4,7 +4,7 @@ use chrono::Utc;
 use eframe::egui;
 use egui::{Align, Align2, CursorIcon, FontId, Layout, RichText, Sense, Stroke, StrokeKind};
 
-use crate::logic::layout;
+
 use crate::models::{Computer, ComputerAvailability, ComputerId, Student, StudentId};
 use crate::ui::ClassroomManager;
 use crate::ui::theme::{Palette, palette};
