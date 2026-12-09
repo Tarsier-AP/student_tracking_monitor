@@ -8,8 +8,8 @@ use chrono::{DateTime, NaiveDate, Utc};
 use crate::logic::{assignment, layout, queue};
 use crate::models::note::{MAX_MESSAGE_LEN, MessageId};
 use crate::models::{
-    Computer, ComputerId, ComputerPosition, Note, PresenceStatus, Role, RoomLayout, Student,
-    StudentId, User, UserId,
+    Computer, ComputerDetails, ComputerId, ComputerPosition, Note, PresenceStatus, Role,
+    RoomLayout, Student, StudentId, User, UserId,
 };
 
 use crate::storage::json::load_json_or_default;
@@ -380,6 +380,27 @@ impl AppData {
             .position(|computer| computer.students().contains(&student_id))
             .ok_or("Студент не за компьютером")?;
 
+        self.unassign_indices(student, computer)
+    }
+
+    pub fn unassign_from(
+        &mut self,
+        computer_id: ComputerId,
+        student_id: StudentId,
+    ) -> Result<(), String> {
+        let computer = self
+            .computer_index(computer_id)
+            .ok_or("Компьютер не найден")?;
+        let student = self.student_index(student_id).ok_or("Студент не найден")?;
+
+        if !self.computers[computer].students().contains(&student_id) {
+            return Err("Студент не за этим компьютером".into());
+        }
+
+        self.unassign_indices(student, computer)
+    }
+
+    fn unassign_indices(&mut self, student: usize, computer: usize) -> Result<(), String> {
         assignment::unassign_student(
             &mut self.students[student],
             &mut self.computers[computer],
@@ -491,10 +512,16 @@ impl AppData {
         name: String,
         room: String,
         seats: usize,
+        details: ComputerDetails,
     ) -> Result<(), String> {
-        self.computer_mut(id)
-            .ok_or("Компьютер не найден")?
-            .update(name, room, seats)
+        let index = self.computer_index(id).ok_or("Компьютер не найден")?;
+
+        let mut candidate = self.computers[index].clone();
+        candidate.update(name, room, seats)?;
+        candidate.update_details(details)?;
+
+        self.computers[index] = candidate;
+        Ok(())
     }
 
     pub fn update_student(
@@ -569,7 +596,7 @@ impl AppData {
         let sent_by = self.current_user.ok_or("Текущий пользователь не выбран")?;
 
         let author_index = self.user_index(sent_by).ok_or("Автор не найден")?;
-        
+
         if self.users[author_index].is_archived {
             return Err("Автор в архиве".into());
         }
@@ -729,7 +756,7 @@ mod tests {
 
         let mut user = User::new(UserId::new(1), "Иван Иванов".into(), Role::Mentor).unwrap();
 
-        user.set_email("ivan@example.com".into());
+        user.set_email("ivan@example.com".into()).unwrap();
 
         let mut student = Student::new(
             StudentId::new(10),
@@ -868,6 +895,46 @@ mod tests {
 
         assert!(data.assign(StudentId::new(10), ComputerId::new(5)).is_err());
         assert_eq!(data.computers[0].students(), [StudentId::new(10)]);
+    }
+
+    #[test]
+    fn unassign_from_rejects_wrong_computer_and_changes_nothing() {
+        let mut data = sample_data();
+        data.computers
+            .push(Computer::new(ComputerId::new(6), "PC-06".into(), "101".into(), 2).unwrap());
+
+        assert_eq!(
+            data.unassign_from(ComputerId::new(6), StudentId::new(10)),
+            Err("Студент не за этим компьютером".into())
+        );
+
+        assert_eq!(data.computers[0].students(), [StudentId::new(10)]);
+        assert_eq!(
+            data.students[0].presence_status(),
+            PresenceStatus::AtComputer
+        );
+        assert!(data.queue.is_empty());
+    }
+
+    #[test]
+    fn unassign_from_matches_unassign() {
+        let mut via_student = sample_data();
+        let mut via_computer = sample_data();
+
+        via_student.unassign(StudentId::new(10)).unwrap();
+        via_computer
+            .unassign_from(ComputerId::new(5), StudentId::new(10))
+            .unwrap();
+
+        assert_eq!(
+            via_computer.computers[0].students(),
+            via_student.computers[0].students()
+        );
+        assert_eq!(
+            via_computer.students[0].presence_status(),
+            via_student.students[0].presence_status()
+        );
+        assert_eq!(via_computer.queue, via_student.queue);
     }
 
     #[test]
@@ -1101,12 +1168,31 @@ mod tests {
             String::from("PC-55"),
             String::from("202"),
             3,
+            ComputerDetails {
+                description: String::from("  Описание  "),
+                inventory_code: String::from(" INV-001 "),
+                mac: String::from("aa-bb-cc-dd-ee-ff"),
+                ip: String::from("192.168.1.10"),
+            },
         )
         .unwrap();
 
         assert_eq!(data.computers[0].name, "PC-55");
         assert_eq!(data.computers[0].room, "202");
         assert_eq!(data.computers[0].max_student(), 3);
+        assert_eq!(
+            data.computers[0].description,
+            Some(String::from("Описание"))
+        );
+        assert_eq!(
+            data.computers[0].inventory_code,
+            Some(String::from("INV-001"))
+        );
+        assert_eq!(
+            data.computers[0].mac,
+            Some(String::from("AA:BB:CC:DD:EE:FF"))
+        );
+        assert_eq!(data.computers[0].ip, Some(String::from("192.168.1.10")));
     }
 
     #[test]
@@ -1118,7 +1204,8 @@ mod tests {
                 ComputerId::new(99),
                 String::from("PC"),
                 String::from("202"),
-                3
+                3,
+                ComputerDetails::default(),
             )
             .is_err()
         );

@@ -133,6 +133,10 @@ impl<'a> MapView<'a> {
             text.push_str(&format!("\nинв. {code}"));
         }
 
+        if let Some(mac) = &computer.mac {
+            text.push_str(&format!("\nMAC {mac}"));
+        }
+
         if let Some(ip) = &computer.ip {
             text.push_str(&format!("\nIP {ip}"));
         }
@@ -285,6 +289,9 @@ impl ClassroomManager {
         let name = computer.name.clone();
         let room = computer.room.clone();
         let description = computer.description.clone();
+        let inventory_code = computer.inventory_code.clone();
+        let mac = computer.mac.clone();
+        let ip = computer.ip.clone();
         let occupied = computer.students().len();
         let max = computer.max_student();
         let availability = computer.availability();
@@ -330,12 +337,24 @@ impl ClassroomManager {
             ui.label(description);
         }
 
+        if let Some(code) = inventory_code.filter(|code| !code.trim().is_empty()) {
+            ui.label(format!("инв. {code}"));
+        }
+
+        if let Some(mac) = mac.filter(|mac| !mac.trim().is_empty()) {
+            ui.label(format!("MAC {mac}"));
+        }
+
+        if let Some(ip) = ip.filter(|ip| !ip.trim().is_empty()) {
+            ui.label(format!("IP {ip}"));
+        }
+
         for (student_id, student_name) in &seated {
             ui.horizontal(|ui| {
                 ui.label(student_name.as_str());
 
                 if ui.button("Освободить").clicked() {
-                    let result = self.unassign(*student_id);
+                    let result = self.unassign_from(computer_id, *student_id);
                     self.report(result, "Студент освобождён и поставлен в очередь");
                 }
             });

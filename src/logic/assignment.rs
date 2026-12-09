@@ -1,16 +1,20 @@
 use std::collections::VecDeque;
 
 use crate::logic::queue;
-use crate::models::{Computer, Student, StudentId};
+use crate::models::{Computer, PresenceStatus, Student, StudentId};
 
 pub fn assign_student(
     student: &mut Student,
     computer: &mut Computer,
     queue: &mut VecDeque<StudentId>,
 ) -> Result<(), String> {
+    let was_waiting = student.presence_status() == PresenceStatus::Waiting;
+
     computer.seat(student)?;
 
-    queue::remove(queue, student.id);
+    if was_waiting {
+        queue::remove(queue, student.id);
+    }
 
     Ok(())
 }
@@ -20,7 +24,7 @@ pub fn unassign_student(
     computer: &mut Computer,
     queue: &mut VecDeque<StudentId>,
 ) -> Result<(), String> {
-    if queue.contains(&student.id) {
+    if student.presence_status() == PresenceStatus::Waiting {
         return Err("Студент уже в очереди".into());
     }
 
@@ -62,6 +66,7 @@ mod tests {
     #[test]
     fn assign_student_successfully() {
         let mut student = make_student(1);
+        student.join_queue();
         let mut computer = make_computer();
         let mut queue = VecDeque::from([StudentId(1)]);
 
@@ -167,13 +172,14 @@ mod tests {
         let mut student = make_student(1);
         let mut computer = make_computer();
         computer.seat(&mut student).unwrap();
+        student.join_queue();
 
         let mut queue = VecDeque::from([student.id]);
 
         assert!(unassign_student(&mut student, &mut computer, &mut queue).is_err());
 
         assert_eq!(computer.students(), [student.id]);
-        assert_eq!(student.presence_status(), PresenceStatus::AtComputer);
+        assert_eq!(student.presence_status(), PresenceStatus::Waiting);
         assert_eq!(queue, VecDeque::from([student.id]));
     }
 }

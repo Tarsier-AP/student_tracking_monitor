@@ -71,7 +71,7 @@ impl ClassroomManager {
                 }
 
                 if ui.button("Изменить").clicked() {
-                    self.start_computer_edit(id, name.clone(), room.clone(), max);
+                    self.start_computer_edit(id);
                 }
 
                 if ui

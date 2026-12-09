@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
+use std::net::IpAddr;
 
-use super::{PresenceStatus, Student, StudentId};
+use super::{MAX_TEXT_LEN, PresenceStatus, Student, StudentId};
 use serde::{Deserialize, Serialize};
 
 id_type!(ComputerId);
@@ -35,6 +36,14 @@ pub struct Computer {
     max_student: usize,
     current_students: Vec<StudentId>,
     is_archived: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ComputerDetails {
+    pub description: String,
+    pub inventory_code: String,
+    pub mac: String,
+    pub ip: String,
 }
 
 impl Computer {
@@ -89,32 +98,49 @@ impl Computer {
         Ok(())
     }
 
-    pub fn set_description(&mut self, description: String) {
+    pub fn set_description(&mut self, description: String) -> Result<(), String> {
+        if description.trim().chars().count() > MAX_TEXT_LEN {
+            return Err("Описание слишком длинное".into());
+        }
+
         self.description = Some(description);
+        Ok(())
     }
 
     pub fn clear_description(&mut self) {
         self.description = None;
     }
 
-    pub fn set_inventory_code(&mut self, code: String) {
+    pub fn set_inventory_code(&mut self, code: String) -> Result<(), String> {
+        if code.trim().chars().count() > MAX_TEXT_LEN {
+            return Err("Инвентарный код слишком длинный".into());
+        }
+
         self.inventory_code = Some(code);
+        Ok(())
     }
 
     pub fn clear_inventory_code(&mut self) {
         self.inventory_code = None;
     }
 
-    pub fn set_mac(&mut self, mac: String) {
-        self.mac = Some(mac);
+    pub fn set_mac(&mut self, mac: String) -> Result<(), String> {
+        self.mac = Some(normalize_mac(&mac)?);
+        Ok(())
     }
 
     pub fn clear_mac(&mut self) {
         self.mac = None;
     }
 
-    pub fn set_ip(&mut self, ip: String) {
-        self.ip = Some(ip);
+    pub fn set_ip(&mut self, ip: String) -> Result<(), String> {
+        let ip: IpAddr = ip
+            .trim()
+            .parse()
+            .map_err(|_| "Неверный IP-адрес".to_string())?;
+
+        self.ip = Some(ip.to_string());
+        Ok(())
     }
 
     pub fn clear_ip(&mut self) {
@@ -145,6 +171,41 @@ impl Computer {
         candidate.set_max_student(seats)?;
         *self = candidate;
 
+        Ok(())
+    }
+
+    pub fn update_details(&mut self, details: ComputerDetails) -> Result<(), String> {
+        let mut candidate = self.clone();
+
+        let description = details.description.trim();
+        if description.is_empty() {
+            candidate.clear_description();
+        } else {
+            candidate.set_description(description.to_owned())?;
+        }
+
+        let inventory_code = details.inventory_code.trim();
+        if inventory_code.is_empty() {
+            candidate.clear_inventory_code();
+        } else {
+            candidate.set_inventory_code(inventory_code.to_owned())?;
+        }
+
+        let mac = details.mac.trim();
+        if mac.is_empty() {
+            candidate.clear_mac();
+        } else {
+            candidate.set_mac(mac.to_owned())?;
+        }
+
+        let ip = details.ip.trim();
+        if ip.is_empty() {
+            candidate.clear_ip();
+        } else {
+            candidate.set_ip(ip.to_owned())?;
+        }
+
+        *self = candidate;
         Ok(())
     }
 
@@ -238,9 +299,7 @@ impl Computer {
         queue: &mut VecDeque<StudentId>,
     ) -> Result<(), String> {
         for student_id in &self.current_students {
-            let index = match students
-                .binary_search_by_key(&student_id.0, |student| student.id.0)
-            {
+            let index = match students.binary_search_by_key(&student_id.0, |student| student.id.0) {
                 Ok(index) => index,
                 Err(_) => return Err(String::from("Студент не найден")),
             };
@@ -267,6 +326,34 @@ impl Computer {
         self.set_availability(ComputerAvailability::Offline);
         Ok(())
     }
+}
+
+fn normalize_mac(mac: &str) -> Result<String, String> {
+    let mac = mac.trim();
+
+    let separator = if mac.contains(':') {
+        ':'
+    } else if mac.contains('-') {
+        '-'
+    } else {
+        return Err("Неверный MAC-адрес".into());
+    };
+
+    let parts: Vec<&str> = mac.split(separator).collect();
+
+    if parts.len() != 6
+        || parts
+            .iter()
+            .any(|part| part.len() != 2 || !part.chars().all(|c| c.is_ascii_hexdigit()))
+    {
+        return Err("Неверный MAC-адрес".into());
+    }
+
+    Ok(parts
+        .iter()
+        .map(|part| part.to_ascii_uppercase())
+        .collect::<Vec<_>>()
+        .join(":"))
 }
 
 #[cfg(test)]
@@ -442,7 +529,9 @@ mod tests {
     fn computer_can_set_description() {
         let mut computer = create_computer();
 
-        computer.set_description(String::from("Рабочая станция"));
+        computer
+            .set_description(String::from("Рабочая станция"))
+            .unwrap();
 
         assert_eq!(computer.description, Some(String::from("Рабочая станция")));
     }
@@ -451,8 +540,12 @@ mod tests {
     fn computer_can_replace_description() {
         let mut computer = create_computer();
 
-        computer.set_description(String::from("Старое описание"));
-        computer.set_description(String::from("Новое описание"));
+        computer
+            .set_description(String::from("Старое описание"))
+            .unwrap();
+        computer
+            .set_description(String::from("Новое описание"))
+            .unwrap();
 
         assert_eq!(computer.description, Some(String::from("Новое описание")));
     }
@@ -461,7 +554,7 @@ mod tests {
     fn computer_can_clear_description() {
         let mut computer = create_computer();
 
-        computer.set_description(String::from("Описание"));
+        computer.set_description(String::from("Описание")).unwrap();
         computer.clear_description();
 
         assert_eq!(computer.description, None);
@@ -471,7 +564,9 @@ mod tests {
     fn computer_can_set_inventory_code() {
         let mut computer = create_computer();
 
-        computer.set_inventory_code(String::from("INV-001"));
+        computer
+            .set_inventory_code(String::from("INV-001"))
+            .unwrap();
 
         assert_eq!(computer.inventory_code, Some(String::from("INV-001")));
     }
@@ -480,7 +575,9 @@ mod tests {
     fn computer_can_clear_inventory_code() {
         let mut computer = create_computer();
 
-        computer.set_inventory_code(String::from("INV-001"));
+        computer
+            .set_inventory_code(String::from("INV-001"))
+            .unwrap();
         computer.clear_inventory_code();
 
         assert_eq!(computer.inventory_code, None);
@@ -490,7 +587,7 @@ mod tests {
     fn computer_can_set_mac() {
         let mut computer = create_computer();
 
-        computer.set_mac(String::from("AA:BB:CC:DD:EE:FF"));
+        computer.set_mac(String::from("AA:BB:CC:DD:EE:FF")).unwrap();
 
         assert_eq!(computer.mac, Some(String::from("AA:BB:CC:DD:EE:FF")));
     }
@@ -499,7 +596,7 @@ mod tests {
     fn computer_can_clear_mac() {
         let mut computer = create_computer();
 
-        computer.set_mac(String::from("AA:BB:CC:DD:EE:FF"));
+        computer.set_mac(String::from("AA:BB:CC:DD:EE:FF")).unwrap();
         computer.clear_mac();
 
         assert_eq!(computer.mac, None);
@@ -509,7 +606,7 @@ mod tests {
     fn computer_can_set_ip() {
         let mut computer = create_computer();
 
-        computer.set_ip(String::from("192.168.1.10"));
+        computer.set_ip(String::from("192.168.1.10")).unwrap();
 
         assert_eq!(computer.ip, Some(String::from("192.168.1.10")));
     }
@@ -518,10 +615,89 @@ mod tests {
     fn computer_can_clear_ip() {
         let mut computer = create_computer();
 
-        computer.set_ip(String::from("192.168.1.10"));
+        computer.set_ip(String::from("192.168.1.10")).unwrap();
         computer.clear_ip();
 
         assert_eq!(computer.ip, None);
+    }
+
+    #[test]
+    fn computer_rejects_invalid_ip_and_keeps_previous() {
+        let mut computer = create_computer();
+        computer.set_ip(String::from("192.168.1.10")).unwrap();
+
+        assert!(computer.set_ip(String::from("999.168.1.10")).is_err());
+
+        assert_eq!(computer.ip, Some(String::from("192.168.1.10")));
+    }
+
+    #[test]
+    fn computer_update_details_is_atomic_on_invalid_ip() {
+        let mut computer = create_computer();
+        computer.set_description(String::from("Было")).unwrap();
+
+        assert!(
+            computer
+                .update_details(ComputerDetails {
+                    description: String::from("Новое"),
+                    inventory_code: String::from("INV-001"),
+                    mac: String::from("AA:BB:CC:DD:EE:FF"),
+                    ip: String::from("не ip"),
+                })
+                .is_err()
+        );
+
+        assert_eq!(computer.description, Some(String::from("Было")));
+        assert_eq!(computer.inventory_code, None);
+        assert_eq!(computer.mac, None);
+        assert_eq!(computer.ip, None);
+    }
+
+    #[test]
+    fn computer_normalizes_mac() {
+        let mut computer = create_computer();
+
+        computer.set_mac(String::from("aa-bb-cc-dd-ee-ff")).unwrap();
+
+        assert_eq!(computer.mac, Some(String::from("AA:BB:CC:DD:EE:FF")));
+    }
+
+    #[test]
+    fn computer_update_details_clears_empty_fields() {
+        let mut computer = create_computer();
+        computer.set_description(String::from("Описание")).unwrap();
+        computer
+            .set_inventory_code(String::from("INV-001"))
+            .unwrap();
+        computer.set_mac(String::from("AA:BB:CC:DD:EE:FF")).unwrap();
+        computer.set_ip(String::from("192.168.1.10")).unwrap();
+
+        computer
+            .update_details(ComputerDetails {
+                description: String::from("   "),
+                inventory_code: String::new(),
+                mac: String::new(),
+                ip: String::new(),
+            })
+            .unwrap();
+
+        assert_eq!(computer.description, None);
+        assert_eq!(computer.inventory_code, None);
+        assert_eq!(computer.mac, None);
+        assert_eq!(computer.ip, None);
+    }
+
+    #[test]
+    fn computer_text_length_limit_is_256() {
+        let mut computer = create_computer();
+        let accepted = "x".repeat(MAX_TEXT_LEN);
+        let rejected = "x".repeat(MAX_TEXT_LEN + 1);
+
+        assert!(computer.set_description(accepted.clone()).is_ok());
+        assert!(computer.set_description(rejected.clone()).is_err());
+
+        assert!(computer.set_inventory_code(accepted).is_ok());
+        assert!(computer.set_inventory_code(rejected).is_err());
     }
 
     #[test]
@@ -676,7 +852,10 @@ mod tests {
 
         assert_eq!(computer.availability(), ComputerAvailability::Offline);
         assert!(computer.students().is_empty());
-        assert_eq!(queue, VecDeque::from([StudentId::new(1), StudentId::new(2)]));
+        assert_eq!(
+            queue,
+            VecDeque::from([StudentId::new(1), StudentId::new(2)])
+        );
         assert_eq!(students[0].presence_status(), PresenceStatus::Waiting);
         assert_eq!(students[1].presence_status(), PresenceStatus::Waiting);
         assert_eq!(students[2].presence_status(), PresenceStatus::Absent);
@@ -688,10 +867,12 @@ mod tests {
     fn computer_archive_preserves_data() {
         let mut computer = create_computer();
 
-        computer.set_description(String::from("Описание"));
-        computer.set_inventory_code(String::from("INV-001"));
-        computer.set_mac(String::from("AA:BB:CC:DD:EE:FF"));
-        computer.set_ip(String::from("192.168.1.10"));
+        computer.set_description(String::from("Описание")).unwrap();
+        computer
+            .set_inventory_code(String::from("INV-001"))
+            .unwrap();
+        computer.set_mac(String::from("AA:BB:CC:DD:EE:FF")).unwrap();
+        computer.set_ip(String::from("192.168.1.10")).unwrap();
 
         computer.archive();
 

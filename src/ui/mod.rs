@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use eframe::egui;
 
 use crate::models::note::MessageId;
-use crate::models::{ComputerId, Role, StudentId, UserId};
+use crate::models::{ComputerDetails, ComputerId, Role, StudentId, UserId};
 use crate::storage::data::AppData;
 use crate::storage::json::save_json;
 use tabs::Tab;
@@ -16,6 +16,10 @@ struct ComputerEdit {
     name: String,
     room: String,
     seats: usize,
+    description: String,
+    inventory_code: String,
+    mac: String,
+    ip: String,
 }
 
 struct StudentEdit {
@@ -197,8 +201,12 @@ impl ClassroomManager {
             .unassign(self.selected_student.ok_or("Студент не выбран")?)
     }
 
-    fn unassign(&mut self, student_id: StudentId) -> Result<(), String> {
-        self.data.unassign(student_id)
+    fn unassign_from(
+        &mut self,
+        computer_id: ComputerId,
+        student_id: StudentId,
+    ) -> Result<(), String> {
+        self.data.unassign_from(computer_id, student_id)
     }
 
     fn dequeue_selected(&mut self) -> Result<(), String> {
@@ -251,12 +259,20 @@ impl ClassroomManager {
         }
     }
 
-    fn start_computer_edit(&mut self, id: ComputerId, name: String, room: String, seats: usize) {
+    fn start_computer_edit(&mut self, id: ComputerId) {
+        let Some(computer) = self.data.computer(id) else {
+            return;
+        };
+
         self.computer_edit = Some(ComputerEdit {
             id,
-            name,
-            room,
-            seats,
+            name: computer.name.clone(),
+            room: computer.room.clone(),
+            seats: computer.max_student(),
+            description: computer.description.clone().unwrap_or_default(),
+            inventory_code: computer.inventory_code.clone().unwrap_or_default(),
+            mac: computer.mac.clone().unwrap_or_default(),
+            ip: computer.ip.clone().unwrap_or_default(),
         });
     }
 
@@ -277,6 +293,22 @@ impl ClassroomManager {
             ui.label("Мест");
             ui.add(egui::DragValue::new(&mut edit.seats).range(1..=99));
         });
+        ui.horizontal(|ui| {
+            ui.label("Описание");
+            ui.text_edit_singleline(&mut edit.description);
+        });
+        ui.horizontal(|ui| {
+            ui.label("Инвентарный код");
+            ui.text_edit_singleline(&mut edit.inventory_code);
+        });
+        ui.horizontal(|ui| {
+            ui.label("MAC");
+            ui.text_edit_singleline(&mut edit.mac);
+        });
+        ui.horizontal(|ui| {
+            ui.label("IP");
+            ui.text_edit_singleline(&mut edit.ip);
+        });
 
         let mut save = false;
         let mut cancel = false;
@@ -296,6 +328,12 @@ impl ClassroomManager {
                 edit.name.clone(),
                 edit.room.clone(),
                 edit.seats,
+                ComputerDetails {
+                    description: edit.description.clone(),
+                    inventory_code: edit.inventory_code.clone(),
+                    mac: edit.mac.clone(),
+                    ip: edit.ip.clone(),
+                },
             );
 
             if result.is_err() {
