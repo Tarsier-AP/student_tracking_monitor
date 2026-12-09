@@ -131,24 +131,6 @@ impl Student {
         self.task = None;
     }
 
-    pub fn add_repository(&mut self, repository: Url) -> Result<(), String> {
-        if self.repositories.contains(&repository) {
-            return Err(String::from("Этот репозиторий уже добавлен!"));
-        }
-
-        self.repositories.push(repository);
-        Ok(())
-    }
-
-    pub fn remove_repository(&mut self, repository: &Url) -> bool {
-        if let Some(index) = self.repositories.iter().position(|url| url == repository) {
-            self.repositories.remove(index);
-            return true;
-        }
-
-        false
-    }
-
     pub fn set_repositories(&mut self, repositories: Vec<Url>) -> Result<(), String> {
         if Self::has_duplicates(&repositories) {
             return Err(String::from("Список содержит повторяющиеся репозитории!"));
@@ -163,10 +145,6 @@ impl Student {
             .iter()
             .enumerate()
             .any(|(index, repository)| repositories[..index].contains(repository))
-    }
-
-    pub fn clear_repositories(&mut self) {
-        self.repositories.clear();
     }
 
     pub fn set_last_visit(&mut self, last_visit: DateTime<Utc>) {
@@ -212,8 +190,7 @@ pub fn parse_task(
         None
     } else {
         Some(
-            NaiveDate::parse_from_str(deadline_text, "%d.%m.%Y")
-                .or_else(|_| NaiveDate::parse_from_str(deadline_text, "%Y-%m-%d"))
+            NaiveDate::parse_from_str(deadline_text, "%Y-%m-%d")
                 .map_err(|_| String::from("Неверная дата дедлайна"))?,
         )
     };
@@ -221,7 +198,13 @@ pub fn parse_task(
     let redmine_url = if url_text.is_empty() {
         None
     } else {
-        Some(Url::parse(url_text).map_err(|_| String::from("Неверная ссылка"))?)
+        let url = Url::parse(url_text).map_err(|_| String::from("Неверная ссылка"))?;
+
+        if !matches!(url.scheme(), "http" | "https") {
+            return Err(String::from("Ссылка должна быть http или https"));
+        }
+
+        Some(url)
     };
 
     Ok(Some(Task {
@@ -233,6 +216,9 @@ pub fn parse_task(
 }
 
 pub fn parse_repositories(text: &str) -> Result<Vec<Url>, String> {
+    const MAX_REPOSITORIES: usize = 20;
+    const MAX_LINE_LEN: usize = 2_048;
+
     let mut repositories = Vec::new();
 
     for line in text.lines() {
@@ -242,7 +228,19 @@ pub fn parse_repositories(text: &str) -> Result<Vec<Url>, String> {
             continue;
         }
 
+        if line.chars().count() > MAX_LINE_LEN {
+            return Err(format!("Слишком длинная ссылка: {line}"));
+        }
+
+        if repositories.len() >= MAX_REPOSITORIES {
+            return Err(String::from("Слишком много репозиториев"));
+        }
+
         let repository = Url::parse(line).map_err(|_| format!("Неверная ссылка: {line}"))?;
+
+        if !matches!(repository.scheme(), "http" | "https" | "ssh" | "git") {
+            return Err(format!("Недопустимая схема ссылки: {line}"));
+        }
 
         if repositories.contains(&repository) {
             return Err(String::from("Список содержит повторяющиеся репозитории!"));
@@ -317,7 +315,7 @@ mod tests {
         let task = parse_task(
             "Задача",
             TaskStatus::Done,
-            "31.12.2026",
+            "2026-12-31",
             " https://redmine.example.com/issues/1 ",
         )
         .unwrap()
@@ -334,28 +332,25 @@ mod tests {
     }
 
     #[test]
-    fn parse_task_accepts_iso_deadline() {
-        let task = parse_task("Задача", TaskStatus::NotStarted, "2026-12-31", "")
-            .unwrap()
-            .unwrap();
-
-        assert_eq!(
-            task.deadline,
-            Some(NaiveDate::from_ymd_opt(2026, 12, 31).unwrap())
-        );
-    }
-
-    #[test]
     fn parse_task_rejects_missing_title_when_other_fields_are_filled() {
-        assert!(parse_task("  ", TaskStatus::NotStarted, "31.12.2026", "").is_err());
+        assert!(parse_task("  ", TaskStatus::NotStarted, "2026-12-31", "").is_err());
         assert!(parse_task("  ", TaskStatus::NotStarted, "", "https://example.com").is_err());
         assert!(parse_task("  ", TaskStatus::InProgress, "", "").is_err());
     }
 
     #[test]
     fn parse_task_rejects_invalid_deadline_and_url() {
+        assert!(parse_task("Задача", TaskStatus::NotStarted, "31.12.2026", "").is_err());
         assert!(parse_task("Задача", TaskStatus::NotStarted, "31/12/2026", "").is_err());
         assert!(parse_task("Задача", TaskStatus::NotStarted, "", "not a url").is_err());
+    }
+
+    #[test]
+    fn parse_task_accepts_only_http_and_https_urls() {
+        assert!(parse_task("Задача", TaskStatus::NotStarted, "", "http://example.com").is_ok());
+        assert!(parse_task("Задача", TaskStatus::NotStarted, "", "https://example.com").is_ok());
+        assert!(parse_task("Задача", TaskStatus::NotStarted, "", "ftp://example.com").is_err());
+        assert!(parse_task("Задача", TaskStatus::NotStarted, "", "ssh://example.com").is_err());
     }
 
     #[test]
@@ -366,6 +361,21 @@ mod tests {
         .unwrap();
 
         assert_eq!(repositories, vec![github_url(), gitlab_url()]);
+    }
+
+    #[test]
+    fn parse_repositories_accepts_allowed_schemes() {
+        let repositories = parse_repositories(
+            "http://example.com/a\nhttps://example.com/b\nssh://git@example.com/c.git\ngit://example.com/d.git",
+        )
+        .unwrap();
+
+        assert_eq!(repositories.len(), 4);
+    }
+
+    #[test]
+    fn parse_repositories_rejects_other_schemes() {
+        assert!(parse_repositories("ftp://example.com/a").is_err());
     }
 
     #[test]
@@ -381,6 +391,33 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn parse_repositories_allows_20_lines_and_rejects_21() {
+        let twenty = (0..20)
+            .map(|index| format!("https://example.com/{index}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let twenty_one = (0..21)
+            .map(|index| format!("https://example.com/{index}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        assert_eq!(parse_repositories(&twenty).unwrap().len(), 20);
+        assert!(parse_repositories(&twenty_one).is_err());
+    }
+
+    #[test]
+    fn parse_repositories_allows_2048_chars_and_rejects_2049() {
+        let prefix = "https://example.com/";
+        let accepted = format!("{prefix}{}", "a".repeat(2_048 - prefix.len()));
+        let rejected = format!("{prefix}{}", "a".repeat(2_049 - prefix.len()));
+
+        assert_eq!(accepted.chars().count(), 2_048);
+        assert_eq!(rejected.chars().count(), 2_049);
+        assert!(parse_repositories(&accepted).is_ok());
+        assert!(parse_repositories(&rejected).is_err());
     }
 
     #[test]
@@ -707,7 +744,7 @@ mod tests {
             .single()
             .unwrap();
 
-        student.add_repository(repository.clone()).unwrap();
+        student.set_repositories(vec![repository.clone()]).unwrap();
         student.set_task(create_task()).unwrap();
         student.set_last_visit(visit);
 
@@ -720,83 +757,10 @@ mod tests {
     }
 
     #[test]
-    fn student_can_add_repository() {
-        let mut student = create_student();
-        let repository = github_url();
-
-        assert!(student.add_repository(repository.clone()).is_ok());
-        assert_eq!(student.repositories, vec![repository]);
-    }
-
-    #[test]
-    fn student_can_add_multiple_repositories() {
-        let mut student = create_student();
-
-        let github = github_url();
-        let gitlab = gitlab_url();
-        let codeberg = codeberg_url();
-
-        student.add_repository(github.clone()).unwrap();
-        student.add_repository(gitlab.clone()).unwrap();
-        student.add_repository(codeberg.clone()).unwrap();
-
-        assert_eq!(student.repositories, vec![github, gitlab, codeberg],);
-    }
-
-    #[test]
-    fn student_rejects_duplicate_repository() {
-        let mut student = create_student();
-        let repository = github_url();
-
-        student.add_repository(repository.clone()).unwrap();
-
-        assert!(student.add_repository(repository.clone()).is_err());
-        assert_eq!(student.repositories, vec![repository]);
-    }
-
-    #[test]
-    fn student_can_remove_repository() {
-        let mut student = create_student();
-        let repository = github_url();
-
-        student.add_repository(repository.clone()).unwrap();
-
-        assert!(student.remove_repository(&repository));
-        assert!(student.repositories.is_empty());
-    }
-
-    #[test]
-    fn student_remove_returns_false_for_missing_repository() {
-        let mut student = create_student();
-
-        let github = github_url();
-        let gitlab = gitlab_url();
-
-        student.add_repository(github.clone()).unwrap();
-
-        assert!(!student.remove_repository(&gitlab));
-        assert_eq!(student.repositories, vec![github]);
-    }
-
-    #[test]
-    fn student_can_remove_one_repository_without_affecting_others() {
-        let mut student = create_student();
-
-        let github = github_url();
-        let gitlab = gitlab_url();
-
-        student.add_repository(github.clone()).unwrap();
-        student.add_repository(gitlab.clone()).unwrap();
-
-        assert!(student.remove_repository(&github));
-        assert_eq!(student.repositories, vec![gitlab]);
-    }
-
-    #[test]
     fn student_can_replace_repositories() {
         let mut student = create_student();
 
-        student.add_repository(github_url()).unwrap();
+        student.set_repositories(vec![github_url()]).unwrap();
 
         let new_repositories = vec![gitlab_url(), codeberg_url()];
 
@@ -809,7 +773,7 @@ mod tests {
     fn student_can_replace_repositories_with_empty_list() {
         let mut student = create_student();
 
-        student.add_repository(github_url()).unwrap();
+        student.set_repositories(vec![github_url()]).unwrap();
 
         assert!(student.set_repositories(Vec::new()).is_ok());
         assert!(student.repositories.is_empty());
@@ -820,7 +784,7 @@ mod tests {
         let mut student = create_student();
 
         let original = github_url();
-        student.add_repository(original.clone()).unwrap();
+        student.set_repositories(vec![original.clone()]).unwrap();
 
         let duplicate = gitlab_url();
 
@@ -828,26 +792,5 @@ mod tests {
 
         assert!(result.is_err());
         assert_eq!(student.repositories, vec![original]);
-    }
-
-    #[test]
-    fn student_can_clear_repositories() {
-        let mut student = create_student();
-
-        student.add_repository(github_url()).unwrap();
-        student.add_repository(gitlab_url()).unwrap();
-
-        student.clear_repositories();
-
-        assert!(student.repositories.is_empty());
-    }
-
-    #[test]
-    fn student_can_clear_empty_repositories() {
-        let mut student = create_student();
-
-        student.clear_repositories();
-
-        assert!(student.repositories.is_empty());
     }
 }
