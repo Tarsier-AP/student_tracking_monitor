@@ -1679,7 +1679,7 @@ mod tests {
         );
 
         data.current_user = Some(UserId::new(1));
-        data.users[0].archive();
+        data.users[0].is_archived = true;
         assert!(
             data.add_note(UserId::new(1), String::from("Текст"), later())
                 .is_err()
@@ -1698,7 +1698,7 @@ mod tests {
 
         let recipient = data.add_user(String::from("Пётр"), Role::Mentor).unwrap();
         let index = data.user_index(recipient).unwrap();
-        data.users[index].archive();
+        data.users[index].is_archived = true;
 
         assert!(
             data.add_note(recipient, String::from("Текст"), later())

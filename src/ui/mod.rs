@@ -67,6 +67,8 @@ pub struct ClassroomManager {
     theme: ThemePreference,
     selected_student: Option<StudentId>,
     selected_computer: Option<ComputerId>,
+    tab: Tab,
+    last_good: AppData,
     message: Option<String>,
     message_is_error: bool,
     show_archived: bool,
@@ -107,9 +109,11 @@ impl ClassroomManager {
             let _ = save_json(&path, &data);
         }
 
-        let first_computer = data.computers.first().map(|computer| computer.id);
+        let last_good = data.clone();
+
         Self {
             data,
+            last_good,
             path,
             load_error,
             tab: Tab::default(),
@@ -143,8 +147,8 @@ impl ClassroomManager {
             return;
         }
 
-        if let Err(error) = self.data.validate() {
-            self.message = Some(format!("Изменения не сохранены: {error}"));
+        if let Err(error) = commit_or_rollback(&mut self.data, &mut self.last_good) {
+            self.message = Some(format!("Изменения отменены: {error}"));
             self.message_is_error = true;
             return;
         }
@@ -896,11 +900,86 @@ impl eframe::App for ClassroomManager {
     }
 }
 
+fn commit_or_rollback(data: &mut AppData, last_good: &mut AppData) -> Result<(), String> {
+    match data.validate() {
+        Ok(_) => {
+            *last_good = data.clone();
+            Ok(())
+        }
+        Err(error) => {
+            *data = last_good.clone();
+            Err(error)
+        }
+    }
+}
+
 fn role_label(role: Role) -> &'static str {
     match role {
         Role::Admin => "Администратор",
         Role::Supervisor => "Руководитель",
         Role::Mentor => "Ментор",
         Role::Student => "Студент",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::student::Student;
+    use crate::models::user::User;
+
+    fn valid_data() -> AppData {
+        let mut data = AppData::default();
+
+        data.users.push(
+            User::new(UserId::new(1), "Иван Иванов".into(), Role::Mentor).unwrap(),
+        );
+
+        data.students.push(
+            Student::new(
+                StudentId::new(10),
+                UserId::new(1),
+                "ИС-21".into(),
+                vec![],
+            )
+            .unwrap(),
+        );
+
+        data
+    }
+
+    #[test]
+    fn valid_data_updates_last_good() {
+        let mut data = valid_data();
+        let mut last_good = AppData::default();
+
+        commit_or_rollback(&mut data, &mut last_good).unwrap();
+
+        assert_eq!(last_good.users.len(), 1);
+        assert_eq!(last_good.students.len(), 1);
+        assert_eq!(last_good.students[0].id, StudentId::new(10));
+    }
+
+    #[test]
+    fn invalid_data_is_rolled_back() {
+        let mut last_good = valid_data();
+        let mut data = valid_data();
+
+        data.students.push(
+            Student::new(
+                StudentId::new(10),
+                UserId::new(1),
+                "ИС-21".into(),
+                vec![],
+            )
+            .unwrap(),
+        );
+
+        let result = commit_or_rollback(&mut data, &mut last_good);
+
+        assert!(result.is_err());
+        assert_eq!(data.students.len(), last_good.students.len());
+        assert_eq!(data.students[0].id, last_good.students[0].id);
+        assert_eq!(data.users.len(), last_good.users.len());
     }
 }
