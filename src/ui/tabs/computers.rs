@@ -1,0 +1,375 @@
+use chrono::Utc;
+use eframe::egui;
+use egui::RichText;
+
+use crate::models::{ComputerAvailability, ComputerId, StudentId};
+use crate::ui::theme::palette;
+use crate::ui::widgets::{self, ButtonKind};
+use crate::ui::{ClassroomManager, CreateForm};
+
+struct ComputerView {
+    name: String,
+    room: String,
+    description: Option<String>,
+    inventory_code: Option<String>,
+    mac: Option<String>,
+    ip: Option<String>,
+    occupied: usize,
+    max: usize,
+    availability: ComputerAvailability,
+    archived: bool,
+}
+
+fn availability_label(availability: ComputerAvailability) -> &'static str {
+    match availability {
+        ComputerAvailability::Online => "в сети",
+        ComputerAvailability::Offline => "выключен",
+        ComputerAvailability::Maintenance => "обслуживание",
+    }
+}
+
+impl ClassroomManager {
+    pub(crate) fn draw_computers(&mut self, ui: &mut egui::Ui) {
+        let palette = palette(ui.ctx());
+        let active = self
+            .data
+            .computers
+            .iter()
+            .filter(|computer| !computer.is_archived())
+            .count();
+        let archived = self.data.computers.len() - active;
+
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Компьютеры").size(18.0).color(palette.text));
+            ui.label(
+                RichText::new(active.to_string())
+                    .monospace()
+                    .size(13.0)
+                    .color(palette.muted),
+            );
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::button(ui, "+ Компьютер", ButtonKind::Primary, true).clicked()
+                {
+                    self.create_form = Some(CreateForm::Computer);
+                }
+                ui.add_space(6.0);
+                ui.checkbox(&mut self.show_archived, "Архив");
+            });
+        });
+
+        if archived > 0 {
+            ui.label(
+                RichText::new(format!("В архиве: {archived}"))
+                    .size(12.0)
+                    .color(palette.muted),
+            );
+        }
+
+        ui.add_space(8.0);
+        widgets::divider(ui);
+        ui.add_space(4.0);
+
+        let items: Vec<(ComputerId, String, String, egui::Color32, String)> = self
+            .data
+            .computers
+            .iter()
+            .filter(|computer| self.show_archived || !computer.is_archived())
+            .map(|computer| {
+                let occupied = computer.students().len();
+                let max = computer.max_student();
+                let meta = if computer.is_archived() {
+                    format!(
+                        "архив · {} · {}/{} · {}",
+                        computer.room,
+                        occupied,
+                        max,
+                        availability_label(computer.availability())
+                    )
+                } else {
+                    format!(
+                        "{} · {}/{} · {}",
+                        computer.room,
+                        occupied,
+                        max,
+                        availability_label(computer.availability())
+                    )
+                };
+
+                (
+                    computer.id,
+                    computer.name.clone(),
+                    meta,
+                    widgets::computer_led(palette, computer.availability(), occupied, max),
+                    format!("{occupied}/{max}"),
+                )
+            })
+            .collect();
+
+        if items.is_empty() {
+            widgets::empty_state(
+                ui,
+                "Компьютеров пока нет",
+                "Добавьте первый компьютер кнопкой «+ Компьютер»",
+            );
+            return;
+        }
+
+        egui::ScrollArea::vertical()
+            .id_salt("computers_list")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+
+                for (id, name, meta, led, right) in items {
+                    let row = widgets::Row {
+                        title: &name,
+                        meta: &meta,
+                        led,
+                        leading: None,
+                        right: Some((&right, palette.secondary)),
+                    };
+
+                    let selected = self.selected_computer == Some(id);
+                    if widgets::list_row(ui, selected, row).clicked() {
+                        self.selected_computer = Some(id);
+                    }
+                }
+            });
+    }
+
+    pub(crate) fn draw_computers_details(&mut self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical()
+            .id_salt("computer_details_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| self.draw_computer_details_contents(ui));
+    }
+
+    fn draw_computer_details_contents(&mut self, ui: &mut egui::Ui) {
+        let palette = palette(ui.ctx());
+        let Some(computer_id) = self.selected_computer else {
+            widgets::empty_state(
+                ui,
+                "Компьютер не выбран",
+                "Выберите строку в списке, чтобы увидеть карточку",
+            );
+            return;
+        };
+
+        let Some(view) = self.computer_view(computer_id) else {
+            self.selected_computer = None;
+            return;
+        };
+
+        ui.label(
+            RichText::new(&view.name)
+                .size(19.0)
+                .strong()
+                .color(palette.text),
+        );
+        ui.label(
+            RichText::new(&view.room)
+                .size(13.0)
+                .color(palette.secondary),
+        );
+        ui.add_space(4.0);
+        widgets::status_line(
+            ui,
+            widgets::computer_led(palette, view.availability, view.occupied, view.max),
+            availability_label(view.availability),
+        );
+        ui.label(
+            RichText::new(format!("Занято {} из {}", view.occupied, view.max))
+                .monospace()
+                .size(12.0)
+                .color(palette.muted),
+        );
+        if view.archived {
+            ui.label(RichText::new("В архиве").size(12.0).color(palette.muted));
+        }
+
+        ui.add_space(12.0);
+        ui.horizontal_wrapped(|ui| {
+            let toggle_label = if view.availability == ComputerAvailability::Online {
+                "Выключить"
+            } else {
+                "Включить"
+            };
+            if widgets::small_button(ui, toggle_label, ButtonKind::Secondary, true).clicked() {
+                let result = self.data.toggle_computer(computer_id, Utc::now());
+                self.report(result, "Состояние компьютера изменено");
+            }
+
+            if widgets::small_button(ui, "Изменить", ButtonKind::Secondary, true).clicked()
+            {
+                self.start_computer_edit(computer_id);
+            }
+
+            let archive_label = if view.archived {
+                "Вернуть"
+            } else {
+                "В архив"
+            };
+            if widgets::small_button(ui, archive_label, ButtonKind::Quiet, true).clicked() {
+                let result = if view.archived {
+                    self.data.restore_computer(computer_id)
+                } else {
+                    self.data.archive_computer(computer_id)
+                };
+                let message = if view.archived {
+                    "Компьютер восстановлен"
+                } else {
+                    "Компьютер в архиве"
+                };
+                self.report(result, message);
+            }
+
+            if widgets::small_button(ui, "Удалить", ButtonKind::Danger, view.occupied == 0)
+                .clicked()
+            {
+                self.delete_target = Some(crate::ui::DeleteTarget::Computer(computer_id));
+            }
+        });
+
+        widgets::section_title(ui, "Оборудование");
+        let mut rows = Vec::new();
+        if let Some(description) = view
+            .description
+            .as_deref()
+            .filter(|description| !description.trim().is_empty())
+        {
+            rows.push(("Описание", description.to_owned()));
+        }
+        if let Some(code) = view
+            .inventory_code
+            .as_deref()
+            .filter(|code| !code.trim().is_empty())
+        {
+            rows.push(("Инвентарный код", code.to_owned()));
+        }
+        if let Some(mac) = view.mac.as_deref().filter(|mac| !mac.trim().is_empty()) {
+            rows.push(("MAC", mac.to_owned()));
+        }
+        if let Some(ip) = view.ip.as_deref().filter(|ip| !ip.trim().is_empty()) {
+            rows.push(("IP", ip.to_owned()));
+        }
+
+        if rows.is_empty() {
+            ui.label(
+                RichText::new("Данные об оборудовании не заполнены")
+                    .size(12.0)
+                    .color(palette.muted),
+            );
+        } else {
+            widgets::label_value_grid(ui, "computer_hardware", &rows, 112.0);
+        }
+
+        self.draw_computer_seating(ui, computer_id);
+    }
+
+    fn computer_view(&self, computer_id: ComputerId) -> Option<ComputerView> {
+        let computer = self.data.computer(computer_id)?;
+
+        Some(ComputerView {
+            name: computer.name.clone(),
+            room: computer.room.clone(),
+            description: computer.description.clone(),
+            inventory_code: computer.inventory_code.clone(),
+            mac: computer.mac.clone(),
+            ip: computer.ip.clone(),
+            occupied: computer.students().len(),
+            max: computer.max_student(),
+            availability: computer.availability(),
+            archived: computer.is_archived(),
+        })
+    }
+
+    pub(crate) fn draw_computer_seating(&mut self, ui: &mut egui::Ui, computer_id: ComputerId) {
+        let palette = palette(ui.ctx());
+        let Some(computer) = self.data.computer(computer_id) else {
+            return;
+        };
+
+        let names = self.data.student_names();
+        let seated: Vec<(StudentId, String)> = computer
+            .students()
+            .iter()
+            .map(|id| {
+                (
+                    *id,
+                    names.get(id).copied().unwrap_or("Без имени").to_owned(),
+                )
+            })
+            .collect();
+        let eligible: Vec<(StudentId, String)> = self
+            .data
+            .students
+            .iter()
+            .filter(|student| computer.can_seat(student).is_ok())
+            .map(|student| {
+                (
+                    student.id,
+                    names
+                        .get(&student.id)
+                        .copied()
+                        .unwrap_or("Без имени")
+                        .to_owned(),
+                )
+            })
+            .collect();
+
+        widgets::section_title(ui, "За компьютером");
+        if seated.is_empty() {
+            ui.label(RichText::new("Никого нет").size(12.0).color(palette.muted));
+        } else {
+            for (student_id, name) in &seated {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(name).size(13.0).color(palette.text));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if widgets::small_button(ui, "Освободить", ButtonKind::Quiet, true)
+                            .clicked()
+                        {
+                            let result = self.unassign_from(computer_id, *student_id);
+                            self.report(result, "Студент освобождён и поставлен в очередь");
+                        }
+                    });
+                });
+            }
+        }
+
+        widgets::section_title(ui, "Посадить студента");
+        if eligible.is_empty() {
+            ui.label(
+                RichText::new("Нет свободных студентов")
+                    .size(12.0)
+                    .color(palette.muted),
+            );
+            return;
+        }
+
+        let selected_name = eligible
+            .iter()
+            .find(|(id, _)| Some(*id) == self.selected_student)
+            .map(|(_, name)| name.as_str())
+            .unwrap_or("Выберите студента");
+
+        egui::ComboBox::from_id_salt("seat_student")
+            .width(ui.available_width())
+            .selected_text(selected_name)
+            .show_ui(ui, |ui| {
+                for (id, name) in &eligible {
+                    ui.selectable_value(&mut self.selected_student, Some(*id), name);
+                }
+            });
+
+        ui.add_space(6.0);
+        let can_seat = eligible
+            .iter()
+            .any(|(id, _)| Some(*id) == self.selected_student);
+
+        if widgets::button(ui, "Посадить", ButtonKind::Primary, can_seat).clicked() {
+            let result = self.assign_to(computer_id);
+            self.report(result, "Студент назначен");
+        }
+    }
+}

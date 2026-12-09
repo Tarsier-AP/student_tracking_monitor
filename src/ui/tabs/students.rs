@@ -1,0 +1,467 @@
+use std::collections::HashMap;
+
+use chrono::Local;
+use eframe::egui;
+use egui::RichText;
+
+use crate::models::student::TaskStatus;
+use crate::models::{PresenceStatus, Role, StudentId, UserId};
+use crate::ui::theme::palette;
+use crate::ui::widgets::{self, ButtonKind};
+use crate::ui::{ClassroomManager, CreateForm};
+
+struct StudentView {
+    name: String,
+    group: String,
+    presence: PresenceStatus,
+    archived: bool,
+    email: Option<String>,
+    phone: Option<String>,
+    task_title: Option<String>,
+    task_status: Option<TaskStatus>,
+    task_deadline: Option<String>,
+    task_url: Option<String>,
+    repositories: Vec<String>,
+    last_visit: String,
+    last_exit: String,
+    user_id: UserId,
+}
+
+impl ClassroomManager {
+    pub(crate) fn draw_students(&mut self, ui: &mut egui::Ui) {
+        let palette = palette(ui.ctx());
+        let active = self
+            .data
+            .students
+            .iter()
+            .filter(|student| !student.is_archived())
+            .count();
+        let archived = self.data.students.len() - active;
+
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Студенты").size(18.0).color(palette.text));
+            ui.label(
+                RichText::new(active.to_string())
+                    .monospace()
+                    .size(13.0)
+                    .color(palette.muted),
+            );
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::button(ui, "+ Студент", ButtonKind::Primary, true).clicked() {
+                    self.create_form = Some(CreateForm::Student);
+                }
+                if widgets::button(ui, "+ Пользователь", ButtonKind::Secondary, true).clicked()
+                {
+                    self.create_form = Some(CreateForm::User);
+                }
+                ui.add_space(6.0);
+                ui.checkbox(&mut self.show_archived, "Архив");
+            });
+        });
+
+        if archived > 0 {
+            ui.label(
+                RichText::new(format!("В архиве: {archived}"))
+                    .size(12.0)
+                    .color(palette.muted),
+            );
+        }
+
+        ui.add_space(8.0);
+        widgets::divider(ui);
+        ui.add_space(4.0);
+
+        let names = self.data.student_names();
+        let items: Vec<(StudentId, String, String, egui::Color32)> = self
+            .data
+            .students
+            .iter()
+            .filter(|student| self.show_archived || !student.is_archived())
+            .map(|student| {
+                let name = names
+                    .get(&student.id)
+                    .copied()
+                    .unwrap_or("Без имени")
+                    .to_owned();
+                let presence = student.presence_status();
+                let meta = if student.is_archived() {
+                    format!("архив · {} · {}", student.group, presence.label())
+                } else {
+                    format!("{} · {}", student.group, presence.label())
+                };
+
+                (
+                    student.id,
+                    name,
+                    meta,
+                    widgets::presence_led(palette, presence),
+                )
+            })
+            .collect();
+
+        if items.is_empty() {
+            widgets::empty_state(
+                ui,
+                "Студентов пока нет",
+                "Добавьте первого студента кнопкой «+ Студент»",
+            );
+            return;
+        }
+
+        egui::ScrollArea::vertical()
+            .id_salt("students_list")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+
+                for (id, name, meta, led) in items {
+                    let row = widgets::Row {
+                        title: &name,
+                        meta: &meta,
+                        led,
+                        leading: None,
+                        right: None,
+                    };
+
+                    if widgets::list_row(ui, self.selected_student == Some(id), row).clicked() {
+                        self.selected_student = Some(id);
+                    }
+                }
+            });
+    }
+
+    pub(crate) fn draw_students_details(&mut self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical()
+            .id_salt("student_details_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| self.draw_student_details_contents(ui));
+    }
+
+    fn draw_student_details_contents(&mut self, ui: &mut egui::Ui) {
+        let palette = palette(ui.ctx());
+        let Some(student_id) = self.selected_student else {
+            widgets::empty_state(
+                ui,
+                "Студент не выбран",
+                "Выберите строку в списке, чтобы увидеть профиль",
+            );
+            return;
+        };
+
+        let Some(view) = self.student_view(student_id) else {
+            self.selected_student = None;
+            return;
+        };
+
+        ui.label(
+            RichText::new(&view.name)
+                .size(19.0)
+                .strong()
+                .color(palette.text),
+        );
+        ui.label(
+            RichText::new(&view.group)
+                .size(13.0)
+                .color(palette.secondary),
+        );
+        ui.add_space(4.0);
+        widgets::status_line(
+            ui,
+            widgets::presence_led(palette, view.presence),
+            view.presence.label(),
+        );
+        if view.archived {
+            ui.label(RichText::new("В архиве").size(12.0).color(palette.muted));
+        }
+
+        ui.add_space(12.0);
+        ui.horizontal_wrapped(|ui| {
+            if self.data.can_enqueue(student_id)
+                && widgets::small_button(ui, "В очередь", ButtonKind::Secondary, true).clicked()
+            {
+                let result = self.enqueue_selected();
+                self.report(result, "Студент поставлен в очередь");
+            }
+
+            if self.data.can_unassign(student_id)
+                && widgets::small_button(ui, "Освободить", ButtonKind::Secondary, true).clicked()
+            {
+                let result = self.unassign_selected();
+                self.report(result, "Студент освобождён и поставлен в очередь");
+            }
+
+            if self.data.can_dequeue(student_id)
+                && widgets::small_button(ui, "Убрать из очереди", ButtonKind::Quiet, true).clicked()
+            {
+                let result = self.dequeue_selected();
+                self.report(result, "Студент убран из очереди");
+            }
+
+            if widgets::small_button(ui, "Изменить", ButtonKind::Secondary, true).clicked()
+            {
+                self.start_student_edit(student_id);
+            }
+
+            let archive_label = if view.archived {
+                "Вернуть"
+            } else {
+                "В архив"
+            };
+            if widgets::small_button(ui, archive_label, ButtonKind::Quiet, true).clicked() {
+                let result = if view.archived {
+                    self.data.restore_student(student_id)
+                } else {
+                    self.data.archive_student(student_id)
+                };
+                let message = if view.archived {
+                    "Студент восстановлен"
+                } else {
+                    "Студент в архиве"
+                };
+                self.report(result, message);
+            }
+
+            if view.presence == PresenceStatus::Absent
+                && widgets::small_button(ui, "Удалить", ButtonKind::Danger, true).clicked()
+            {
+                self.delete_target = Some(crate::ui::DeleteTarget::Student(student_id));
+            }
+        });
+
+        widgets::section_title(ui, "Задание");
+        match &view.task_title {
+            Some(title) => {
+                ui.label(RichText::new(title).size(14.0).color(palette.text));
+                ui.add_space(4.0);
+
+                let mut rows = Vec::new();
+                if let Some(status) = view.task_status {
+                    rows.push(("Статус", status.label().to_owned()));
+                }
+                rows.push((
+                    "Дедлайн",
+                    view.task_deadline.clone().unwrap_or_else(|| "—".to_owned()),
+                ));
+                widgets::label_value_grid(ui, "student_task_details", &rows, 72.0);
+
+                if let Some(url) = &view.task_url {
+                    ui.add_space(4.0);
+                    widgets::link(ui, "Открыть задание", url);
+                }
+            }
+            None => {
+                ui.label(
+                    RichText::new("Задание не назначено")
+                        .size(13.0)
+                        .color(palette.muted),
+                );
+            }
+        }
+
+        widgets::section_title(ui, "Контакты");
+        let mut contacts = Vec::new();
+        contacts.push((
+            "Email",
+            view.email.clone().unwrap_or_else(|| "—".to_owned()),
+        ));
+        contacts.push((
+            "Телефон",
+            view.phone.clone().unwrap_or_else(|| "—".to_owned()),
+        ));
+        widgets::label_value_grid(ui, "student_contacts", &contacts, 72.0);
+
+        widgets::section_title(ui, "Репозитории");
+        if view.repositories.is_empty() {
+            ui.label(
+                RichText::new("Репозитории не добавлены")
+                    .size(12.0)
+                    .color(palette.muted),
+            );
+        } else {
+            for repository in &view.repositories {
+                ui.add(egui::Hyperlink::from_label_and_url(
+                    RichText::new(repository).size(12.0),
+                    repository,
+                ));
+            }
+        }
+
+        widgets::section_title(ui, "Активность");
+        widgets::detail(ui, "Последний вход", &view.last_visit);
+        widgets::detail(ui, "Последний выход", &view.last_exit);
+
+        self.draw_notes(ui, view.user_id);
+    }
+
+    fn student_view(&self, student_id: StudentId) -> Option<StudentView> {
+        let student = self.data.student(student_id)?;
+        let user = self
+            .data
+            .users
+            .iter()
+            .find(|user| user.id == student.user_id)?;
+        let task = student.task.as_ref();
+
+        Some(StudentView {
+            name: user.full_name.clone(),
+            group: student.group.clone(),
+            presence: student.presence_status(),
+            archived: student.is_archived(),
+            email: user.email.clone(),
+            phone: user.phone.clone(),
+            task_title: task.map(|task| task.title.clone()),
+            task_status: task.map(|task| task.status),
+            task_deadline: task
+                .and_then(|task| task.deadline)
+                .map(|deadline| deadline.format("%d.%m.%Y").to_string()),
+            task_url: task
+                .and_then(|task| task.redmine_url.as_ref())
+                .map(ToString::to_string),
+            repositories: student
+                .repositories
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
+            last_visit: student
+                .last_visit
+                .map(|time| {
+                    time.with_timezone(&Local)
+                        .format("%d.%m.%Y %H:%M")
+                        .to_string()
+                })
+                .unwrap_or_else(|| "—".to_owned()),
+            last_exit: student
+                .last_exit
+                .map(|time| {
+                    time.with_timezone(&Local)
+                        .format("%d.%m.%Y %H:%M")
+                        .to_string()
+                })
+                .unwrap_or_else(|| "—".to_owned()),
+            user_id: student.user_id,
+        })
+    }
+
+    fn draw_notes(&mut self, ui: &mut egui::Ui, recipient: UserId) {
+        let palette = palette(ui.ctx());
+        widgets::section_title(ui, "Заметки");
+
+        let authors: Vec<(UserId, String)> = self
+            .data
+            .users
+            .iter()
+            .filter(|user| !user.is_archived && user.role != Role::Student)
+            .map(|user| (user.id, user.full_name.clone()))
+            .collect();
+
+        let current = self.data.current_user;
+        let selected_name = current
+            .and_then(|id| authors.iter().find(|(author, _)| *author == id))
+            .map(|(_, name)| name.as_str())
+            .unwrap_or("Автор не выбран");
+
+        let mut selected = current;
+
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Автор").size(12.0).color(palette.muted));
+            egui::ComboBox::from_id_salt("note_author")
+                .width(ui.available_width())
+                .selected_text(selected_name)
+                .show_ui(ui, |ui| {
+                    for (id, name) in &authors {
+                        ui.selectable_value(&mut selected, Some(*id), name);
+                    }
+                });
+        });
+
+        if selected != current {
+            if let Some(id) = selected {
+                let result = self.data.set_current_user(id);
+                self.report(result, "Автор заметок выбран");
+            }
+        }
+
+        if authors.is_empty() {
+            ui.label(
+                RichText::new("Нужен ментор или администратор как автор заметок")
+                    .size(12.0)
+                    .color(palette.muted),
+            );
+            if widgets::small_button(ui, "+ Пользователь", ButtonKind::Secondary, true).clicked()
+            {
+                self.create_form = Some(CreateForm::User);
+            }
+        }
+
+        let names: HashMap<UserId, &str> = self
+            .data
+            .users
+            .iter()
+            .map(|user| (user.id, user.full_name.as_str()))
+            .collect();
+
+        let notes = self.data.recent_notes(recipient, self.notes_limit + 1);
+        let has_more = notes.len() > self.notes_limit;
+        let mut edit = None;
+
+        for note in notes.iter().copied().take(self.notes_limit) {
+            let author = names.get(&note.sent_by).copied().unwrap_or("—");
+            let edited = if note.edited_at.is_some() {
+                " · изменено"
+            } else {
+                ""
+            };
+
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "{author} · {}{edited}",
+                        note.created_at.format("%d.%m.%Y %H:%M")
+                    ))
+                    .size(11.0)
+                    .color(palette.muted),
+                );
+
+                if self.data.can_edit_note(note) {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if widgets::small_button(ui, "Изменить", ButtonKind::Quiet, true).clicked()
+                        {
+                            edit = Some((note.id, note.message.clone()));
+                        }
+                    });
+                }
+            });
+            ui.label(
+                RichText::new(&note.message)
+                    .size(13.0)
+                    .color(palette.secondary),
+            );
+        }
+
+        if has_more
+            && widgets::small_button(ui, "Показать старые", ButtonKind::Quiet, true).clicked()
+        {
+            self.notes_limit += 50;
+        }
+
+        if let Some((id, message)) = edit {
+            self.start_note_edit(id, message);
+        }
+
+        ui.add_space(10.0);
+        widgets::field_multiline(ui, "Новая заметка", &mut self.note_text, 3);
+
+        let can_add = authors
+            .iter()
+            .any(|(id, _)| Some(*id) == self.data.current_user)
+            && !self.note_text.trim().is_empty();
+
+        if widgets::small_button(ui, "Добавить заметку", ButtonKind::Primary, can_add).clicked()
+        {
+            let result = self.add_note(recipient);
+            self.report(result, "Заметка добавлена");
+        }
+    }
+}
