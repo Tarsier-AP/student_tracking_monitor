@@ -186,6 +186,74 @@ impl Student {
     }
 }
 
+pub fn parse_task(
+    title: &str,
+    status: TaskStatus,
+    deadline_text: &str,
+    url_text: &str,
+) -> Result<Option<Task>, String> {
+    let title = title.trim();
+    let deadline_text = deadline_text.trim();
+    let url_text = url_text.trim();
+
+    if title.is_empty()
+        && deadline_text.is_empty()
+        && url_text.is_empty()
+        && status == TaskStatus::NotStarted
+    {
+        return Ok(None);
+    }
+
+    if title.is_empty() {
+        return Err(String::from("Название задания не может быть пустым!"));
+    }
+
+    let deadline = if deadline_text.is_empty() {
+        None
+    } else {
+        Some(
+            NaiveDate::parse_from_str(deadline_text, "%d.%m.%Y")
+                .or_else(|_| NaiveDate::parse_from_str(deadline_text, "%Y-%m-%d"))
+                .map_err(|_| String::from("Неверная дата дедлайна"))?,
+        )
+    };
+
+    let redmine_url = if url_text.is_empty() {
+        None
+    } else {
+        Some(Url::parse(url_text).map_err(|_| String::from("Неверная ссылка"))?)
+    };
+
+    Ok(Some(Task {
+        title: title.to_owned(),
+        redmine_url,
+        status,
+        deadline,
+    }))
+}
+
+pub fn parse_repositories(text: &str) -> Result<Vec<Url>, String> {
+    let mut repositories = Vec::new();
+
+    for line in text.lines() {
+        let line = line.trim();
+
+        if line.is_empty() {
+            continue;
+        }
+
+        let repository = Url::parse(line).map_err(|_| format!("Неверная ссылка: {line}"))?;
+
+        if repositories.contains(&repository) {
+            return Err(String::from("Список содержит повторяющиеся репозитории!"));
+        }
+
+        repositories.push(repository);
+    }
+
+    Ok(repositories)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,6 +289,103 @@ mod tests {
             status: TaskStatus::NotStarted,
             deadline: Some(NaiveDate::from_ymd_opt(2026, 12, 31).unwrap()),
         }
+    }
+
+    #[test]
+    fn parse_task_fully_empty_form_gives_none() {
+        assert!(
+            parse_task("   ", TaskStatus::NotStarted, "  ", "")
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn parse_task_parses_title_only() {
+        let task = parse_task("  Задача  ", TaskStatus::InProgress, "", "  ")
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(task.title, "Задача");
+        assert_eq!(task.status, TaskStatus::InProgress);
+        assert!(task.redmine_url.is_none());
+        assert!(task.deadline.is_none());
+    }
+
+    #[test]
+    fn parse_task_parses_all_fields() {
+        let task = parse_task(
+            "Задача",
+            TaskStatus::Done,
+            "31.12.2026",
+            " https://redmine.example.com/issues/1 ",
+        )
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(
+            task.deadline,
+            Some(NaiveDate::from_ymd_opt(2026, 12, 31).unwrap())
+        );
+        assert_eq!(
+            task.redmine_url,
+            Some(Url::parse("https://redmine.example.com/issues/1").unwrap())
+        );
+    }
+
+    #[test]
+    fn parse_task_accepts_iso_deadline() {
+        let task = parse_task("Задача", TaskStatus::NotStarted, "2026-12-31", "")
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(
+            task.deadline,
+            Some(NaiveDate::from_ymd_opt(2026, 12, 31).unwrap())
+        );
+    }
+
+    #[test]
+    fn parse_task_rejects_missing_title_when_other_fields_are_filled() {
+        assert!(parse_task("  ", TaskStatus::NotStarted, "31.12.2026", "").is_err());
+        assert!(parse_task("  ", TaskStatus::NotStarted, "", "https://example.com").is_err());
+        assert!(parse_task("  ", TaskStatus::InProgress, "", "").is_err());
+    }
+
+    #[test]
+    fn parse_task_rejects_invalid_deadline_and_url() {
+        assert!(parse_task("Задача", TaskStatus::NotStarted, "31/12/2026", "").is_err());
+        assert!(parse_task("Задача", TaskStatus::NotStarted, "", "not a url").is_err());
+    }
+
+    #[test]
+    fn parse_repositories_skips_empty_lines_and_trims() {
+        let repositories = parse_repositories(
+            "\n  https://github.com/example/project  \n\n https://gitlab.com/example/project \n ",
+        )
+        .unwrap();
+
+        assert_eq!(repositories, vec![github_url(), gitlab_url()]);
+    }
+
+    #[test]
+    fn parse_repositories_rejects_invalid_url() {
+        assert!(parse_repositories("https://github.com/example/project\nnot a url").is_err());
+    }
+
+    #[test]
+    fn parse_repositories_rejects_duplicates() {
+        assert!(
+            parse_repositories(
+                "https://github.com/example/project\nhttps://github.com/example/project"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn parse_repositories_empty_text_gives_empty_list() {
+        assert!(parse_repositories(" \n  \n").unwrap().is_empty());
     }
 
     #[test]
