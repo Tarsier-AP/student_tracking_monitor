@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use chrono::Utc;
 use eframe::egui;
 
 use crate::logic::layout;
@@ -327,7 +328,7 @@ impl ClassroomManager {
             };
 
             if ui.button(toggle_label).clicked() {
-                let result = self.data.toggle_computer(computer_id);
+                let result = self.data.toggle_computer(computer_id, Utc::now());
                 self.report(result, "Состояние компьютера изменено");
             }
         });

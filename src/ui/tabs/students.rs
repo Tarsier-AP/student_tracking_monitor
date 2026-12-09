@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 
-use crate::models::{PresenceStatus, Role, UserId};
+use chrono::Local;
+
+use crate::models::{PresenceStatus, Role, StudentId, UserId};
 use crate::ui::ClassroomManager;
 
 impl ClassroomManager {
@@ -44,7 +46,7 @@ impl ClassroomManager {
                 let archived = student.is_archived();
 
                 if ui.small_button("Изменить").clicked() {
-                    edit = Some((student.id, name.to_owned(), student.group.clone()));
+                    edit = Some(student.id);
                 }
 
                 if ui
@@ -74,8 +76,8 @@ impl ClassroomManager {
             self.selected_student = clicked;
         }
 
-        if let Some((id, name, group)) = edit {
-            self.start_student_edit(id, name, group);
+        if let Some(id) = edit {
+            self.start_student_edit(id);
         }
 
         if let Some((id, archived)) = archive {
@@ -98,6 +100,8 @@ impl ClassroomManager {
         }
 
         if let Some(student_id) = self.selected_student {
+            self.draw_student_details(ui, student_id);
+
             if let Some(user_id) = self.data.student(student_id).map(|student| student.user_id) {
                 self.draw_notes(ui, user_id);
             }
@@ -109,6 +113,77 @@ impl ClassroomManager {
                 .resizable(false)
                 .show(ui.ctx(), |ui| self.draw_student_edit(ui));
         }
+    }
+
+    fn draw_student_details(&self, ui: &mut egui::Ui, student_id: StudentId) {
+        let Some(student) = self.data.student(student_id) else {
+            return;
+        };
+        let Some(user) = self
+            .data
+            .users
+            .iter()
+            .find(|user| user.id == student.user_id)
+        else {
+            return;
+        };
+
+        ui.separator();
+        ui.heading("Данные студента");
+
+        ui.label(format!("Email: {}", user.email.as_deref().unwrap_or("—")));
+        ui.label(format!("Телефон: {}", user.phone.as_deref().unwrap_or("—")));
+
+        match &student.task {
+            Some(task) => {
+                ui.label(format!("Задание: {} ({})", task.title, task.status.label()));
+                ui.label(format!(
+                    "Дедлайн: {}",
+                    task.deadline
+                        .map(|deadline| deadline.format("%d.%m.%Y").to_string())
+                        .unwrap_or_else(|| "—".to_owned())
+                ));
+                ui.label(format!(
+                    "Ссылка: {}",
+                    task.redmine_url
+                        .as_ref()
+                        .map(ToString::to_string)
+                        .unwrap_or_else(|| "—".to_owned())
+                ));
+            }
+            None => {
+                ui.label("Задание: —");
+            }
+        }
+
+        if student.repositories.is_empty() {
+            ui.label("Репозитории: —");
+        } else {
+            ui.label("Репозитории:");
+            for repository in &student.repositories {
+                ui.label(repository.as_str());
+            }
+        }
+
+        let last_visit = student
+            .last_visit
+            .map(|time| {
+                time.with_timezone(&Local)
+                    .format("%d.%m.%Y %H:%M")
+                    .to_string()
+            })
+            .unwrap_or_else(|| "—".to_owned());
+        let last_exit = student
+            .last_exit
+            .map(|time| {
+                time.with_timezone(&Local)
+                    .format("%d.%m.%Y %H:%M")
+                    .to_string()
+            })
+            .unwrap_or_else(|| "—".to_owned());
+
+        ui.label(format!("Последний вход: {last_visit}"));
+        ui.label(format!("Последний выход: {last_exit}"));
     }
 
     fn draw_notes(&mut self, ui: &mut egui::Ui, recipient: UserId) {

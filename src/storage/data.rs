@@ -3,16 +3,28 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Utc};
 
 use crate::logic::{assignment, layout, queue};
 use crate::models::note::{MAX_MESSAGE_LEN, MessageId};
+use crate::models::student::{TaskStatus, parse_repositories, parse_task};
 use crate::models::{
-    Computer, ComputerDetails, ComputerId, ComputerPosition, Note, PresenceStatus, Role,
-    RoomLayout, Student, StudentId, User, UserId,
+    Computer, ComputerAvailability, ComputerDetails, ComputerId, ComputerPosition, Note,
+    PresenceStatus, Role, RoomLayout, Student, StudentId, User, UserId,
 };
 
 use crate::storage::json::load_json_or_default;
+
+#[derive(Debug, Clone)]
+pub struct StudentDetails {
+    pub email: String,
+    pub phone: String,
+    pub task_title: String,
+    pub task_status: TaskStatus,
+    pub task_deadline: String,
+    pub task_url: String,
+    pub repositories: String,
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -359,7 +371,12 @@ impl AppData {
 
     // MARK: Scenarios
 
-    pub fn assign(&mut self, student_id: StudentId, computer_id: ComputerId) -> Result<(), String> {
+    pub fn assign(
+        &mut self,
+        student_id: StudentId,
+        computer_id: ComputerId,
+        now: DateTime<Utc>,
+    ) -> Result<(), String> {
         let student = self.student_index(student_id).ok_or("Студент не найден")?;
         let computer = self
             .computer_index(computer_id)
@@ -369,10 +386,13 @@ impl AppData {
             &mut self.students[student],
             &mut self.computers[computer],
             &mut self.queue,
-        )
+        )?;
+
+        self.students[student].set_last_visit(now);
+        Ok(())
     }
 
-    pub fn unassign(&mut self, student_id: StudentId) -> Result<(), String> {
+    pub fn unassign(&mut self, student_id: StudentId, now: DateTime<Utc>) -> Result<(), String> {
         let student = self.student_index(student_id).ok_or("Студент не найден")?;
         let computer = self
             .computers
@@ -380,13 +400,14 @@ impl AppData {
             .position(|computer| computer.students().contains(&student_id))
             .ok_or("Студент не за компьютером")?;
 
-        self.unassign_indices(student, computer)
+        self.unassign_indices(student, computer, now)
     }
 
     pub fn unassign_from(
         &mut self,
         computer_id: ComputerId,
         student_id: StudentId,
+        now: DateTime<Utc>,
     ) -> Result<(), String> {
         let computer = self
             .computer_index(computer_id)
@@ -397,15 +418,23 @@ impl AppData {
             return Err("Студент не за этим компьютером".into());
         }
 
-        self.unassign_indices(student, computer)
+        self.unassign_indices(student, computer, now)
     }
 
-    fn unassign_indices(&mut self, student: usize, computer: usize) -> Result<(), String> {
+    fn unassign_indices(
+        &mut self,
+        student: usize,
+        computer: usize,
+        now: DateTime<Utc>,
+    ) -> Result<(), String> {
         assignment::unassign_student(
             &mut self.students[student],
             &mut self.computers[computer],
             &mut self.queue,
-        )
+        )?;
+
+        self.students[student].set_last_exit(now);
+        Ok(())
     }
 
     pub fn enqueue(&mut self, student_id: StudentId) -> Result<(), String> {
@@ -498,12 +527,27 @@ impl AppData {
 
     // MARK: Changes
 
-    pub fn toggle_computer(&mut self, id: ComputerId) -> Result<(), String> {
+    pub fn toggle_computer(&mut self, id: ComputerId, now: DateTime<Utc>) -> Result<(), String> {
         let index = self
             .computer_index(id)
             .ok_or_else(|| "Компьютер не найден".to_string())?;
+        let was_online = self.computers[index].availability() == ComputerAvailability::Online;
+        let seated = if was_online {
+            self.computers[index].students().to_vec()
+        } else {
+            Vec::new()
+        };
+
         let data = self;
-        data.computers[index].toggle(&mut data.students, &mut data.queue)
+        data.computers[index].toggle(&mut data.students, &mut data.queue)?;
+
+        for student_id in seated {
+            if let Some(student) = data.student_mut(student_id) {
+                student.set_last_exit(now);
+            }
+        }
+
+        Ok(())
     }
 
     pub fn update_computer(
@@ -529,16 +573,44 @@ impl AppData {
         id: StudentId,
         full_name: String,
         group: String,
+        details: Option<StudentDetails>,
     ) -> Result<(), String> {
         let student = self.student_index(id).ok_or("Студент не найден")?;
         let user_id = self.students[student].user_id;
         let user = self.user_index(user_id).ok_or("Пользователь не найден")?;
+
+        let parsed_details = match details {
+            Some(details) => {
+                let task = parse_task(
+                    &details.task_title,
+                    details.task_status,
+                    &details.task_deadline,
+                    &details.task_url,
+                )?;
+                let repositories = parse_repositories(&details.repositories)?;
+
+                Some((details, task, repositories))
+            }
+            None => None,
+        };
 
         let mut candidate_user = self.users[user].clone();
         candidate_user.set_full_name(full_name.trim().to_owned())?;
 
         let mut candidate_student = self.students[student].clone();
         candidate_student.set_group(group.trim().to_owned())?;
+
+        if let Some((details, task, repositories)) = parsed_details {
+            candidate_user.set_email(details.email)?;
+            candidate_user.set_phone(details.phone)?;
+
+            match task {
+                Some(task) => candidate_student.set_task(task)?,
+                None => candidate_student.clear_task(),
+            }
+
+            candidate_student.set_repositories(repositories)?;
+        }
 
         self.users[user] = candidate_user;
         self.students[student] = candidate_student;
@@ -751,6 +823,10 @@ mod tests {
         Utc.with_ymd_and_hms(2026, 11, 24, 11, 0, 0).unwrap()
     }
 
+    fn now() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 11, 24, 12, 0, 0).unwrap()
+    }
+
     fn sample_data() -> AppData {
         let mut data = AppData::default();
 
@@ -878,8 +954,8 @@ mod tests {
         let mut data = sample_data();
         let student = StudentId::new(10);
 
-        data.unassign(student).unwrap();
-        data.assign(student, ComputerId::new(5)).unwrap();
+        data.unassign(student, now()).unwrap();
+        data.assign(student, ComputerId::new(5), now()).unwrap();
 
         assert_eq!(data.computers[0].students(), [student]);
         assert!(data.queue.is_empty());
@@ -893,7 +969,10 @@ mod tests {
     fn assign_twice_fails_and_keeps_the_seat() {
         let mut data = sample_data();
 
-        assert!(data.assign(StudentId::new(10), ComputerId::new(5)).is_err());
+        assert!(
+            data.assign(StudentId::new(10), ComputerId::new(5), now())
+                .is_err()
+        );
         assert_eq!(data.computers[0].students(), [StudentId::new(10)]);
     }
 
@@ -904,7 +983,7 @@ mod tests {
             .push(Computer::new(ComputerId::new(6), "PC-06".into(), "101".into(), 2).unwrap());
 
         assert_eq!(
-            data.unassign_from(ComputerId::new(6), StudentId::new(10)),
+            data.unassign_from(ComputerId::new(6), StudentId::new(10), now()),
             Err("Студент не за этим компьютером".into())
         );
 
@@ -921,9 +1000,9 @@ mod tests {
         let mut via_student = sample_data();
         let mut via_computer = sample_data();
 
-        via_student.unassign(StudentId::new(10)).unwrap();
+        via_student.unassign(StudentId::new(10), now()).unwrap();
         via_computer
-            .unassign_from(ComputerId::new(5), StudentId::new(10))
+            .unassign_from(ComputerId::new(5), StudentId::new(10), now())
             .unwrap();
 
         assert_eq!(
@@ -942,7 +1021,7 @@ mod tests {
         let mut data = sample_data();
         let student = StudentId::new(10);
 
-        data.unassign(student).unwrap();
+        data.unassign(student, now()).unwrap();
         assert_eq!(data.students[0].presence_status(), PresenceStatus::Waiting);
 
         data.dequeue(student).unwrap();
@@ -1141,7 +1220,7 @@ mod tests {
     fn toggle_computer_returns_students_to_queue() {
         let mut data = sample_data();
 
-        data.toggle_computer(ComputerId::new(5)).unwrap();
+        data.toggle_computer(ComputerId::new(5), now()).unwrap();
 
         assert_eq!(
             data.computers[0].availability(),
@@ -1156,7 +1235,7 @@ mod tests {
     fn toggle_computer_rejects_unknown_id() {
         let mut data = sample_data();
 
-        assert!(data.toggle_computer(ComputerId::new(99)).is_err());
+        assert!(data.toggle_computer(ComputerId::new(99), now()).is_err());
     }
 
     #[test]
@@ -1219,6 +1298,7 @@ mod tests {
             StudentId::new(10),
             String::from("  Пётр Петров  "),
             String::from("  ИС-22  "),
+            None,
         )
         .unwrap();
 
@@ -1234,7 +1314,8 @@ mod tests {
             data.update_student(
                 StudentId::new(99),
                 String::from("Пётр"),
-                String::from("ИС-22")
+                String::from("ИС-22"),
+                None,
             )
             .is_err()
         );
@@ -1248,13 +1329,135 @@ mod tests {
             data.update_student(
                 StudentId::new(10),
                 String::from("Пётр Петров"),
-                String::new()
+                String::new(),
+                None,
             )
             .is_err()
         );
 
         assert_eq!(data.users[0].full_name, "Иван Иванов");
         assert_eq!(data.students[0].group, "ИС-21");
+    }
+
+    #[test]
+    fn update_student_with_details_sets_everything() {
+        let mut data = sample_data();
+
+        data.update_student(
+            StudentId::new(10),
+            String::from("Пётр Петров"),
+            String::from("ИС-22"),
+            Some(StudentDetails {
+                email: String::from("petr@example.com"),
+                phone: String::from("+79990000000"),
+                task_title: String::from("Новая задача"),
+                task_status: TaskStatus::Done,
+                task_deadline: String::from("2027-01-31"),
+                task_url: String::from("https://redmine.example.com/issues/7"),
+                repositories: String::from(
+                    "https://github.com/example/one\nhttps://github.com/example/two",
+                ),
+            }),
+        )
+        .unwrap();
+
+        assert_eq!(data.users[0].email, Some(String::from("petr@example.com")));
+        assert_eq!(data.users[0].phone, Some(String::from("+79990000000")));
+
+        let task = data.students[0].task.as_ref().unwrap();
+        assert_eq!(task.title, "Новая задача");
+        assert_eq!(task.status, TaskStatus::Done);
+        assert_eq!(
+            task.deadline,
+            Some(NaiveDate::from_ymd_opt(2027, 1, 31).unwrap())
+        );
+        assert_eq!(
+            task.redmine_url,
+            Some(Url::parse("https://redmine.example.com/issues/7").unwrap())
+        );
+        assert_eq!(data.students[0].repositories.len(), 2);
+    }
+
+    #[test]
+    fn update_student_invalid_date_leaves_name_and_email_unchanged() {
+        let mut data = sample_data();
+
+        assert!(
+            data.update_student(
+                StudentId::new(10),
+                String::from("Пётр Петров"),
+                String::from("ИС-22"),
+                Some(StudentDetails {
+                    email: String::from("petr@example.com"),
+                    phone: String::new(),
+                    task_title: String::from("Новая задача"),
+                    task_status: TaskStatus::NotStarted,
+                    task_deadline: String::from("31.12.2026"),
+                    task_url: String::new(),
+                    repositories: String::new(),
+                }),
+            )
+            .is_err()
+        );
+
+        assert_eq!(data.users[0].full_name, "Иван Иванов");
+        assert_eq!(data.users[0].email, Some(String::from("ivan@example.com")));
+        assert_eq!(data.students[0].group, "ИС-21");
+    }
+
+    #[test]
+    fn update_student_empty_email_clears_it() {
+        let mut data = sample_data();
+
+        data.update_student(
+            StudentId::new(10),
+            String::from("Иван Иванов"),
+            String::from("ИС-21"),
+            Some(StudentDetails {
+                email: String::new(),
+                phone: String::new(),
+                task_title: String::new(),
+                task_status: TaskStatus::NotStarted,
+                task_deadline: String::new(),
+                task_url: String::new(),
+                repositories: String::new(),
+            }),
+        )
+        .unwrap();
+
+        assert_eq!(data.users[0].email, None);
+        assert!(data.students[0].task.is_none());
+        assert!(data.students[0].repositories.is_empty());
+    }
+
+    #[test]
+    fn assign_sets_last_visit() {
+        let mut data = sample_data();
+        let id = StudentId::new(10);
+
+        data.unassign(id, now()).unwrap();
+        data.assign(id, ComputerId::new(5), later()).unwrap();
+
+        assert_eq!(data.students[0].last_visit, Some(later()));
+    }
+
+    #[test]
+    fn unassign_sets_last_exit() {
+        let mut data = sample_data();
+        let id = StudentId::new(10);
+
+        data.unassign(id, later()).unwrap();
+
+        assert_eq!(data.students[0].last_exit, Some(later()));
+    }
+
+    #[test]
+    fn taking_computer_offline_sets_last_exit() {
+        let mut data = sample_data();
+
+        data.toggle_computer(ComputerId::new(5), later()).unwrap();
+
+        assert_eq!(data.students[0].last_exit, Some(later()));
     }
 
     #[test]
@@ -1266,7 +1469,7 @@ mod tests {
         assert!(!data.can_enqueue(id));
         assert!(!data.can_dequeue(id));
 
-        data.unassign(id).unwrap();
+        data.unassign(id, now()).unwrap();
 
         assert!(!data.can_unassign(id));
         assert!(!data.can_enqueue(id));
@@ -1298,7 +1501,7 @@ mod tests {
 
         assert!(data.archive_student(id).is_err());
 
-        data.unassign(id).unwrap();
+        data.unassign(id, now()).unwrap();
         assert!(data.archive_student(id).is_err());
 
         data.dequeue(id).unwrap();
@@ -1312,7 +1515,7 @@ mod tests {
         let mut data = sample_data();
         let id = StudentId::new(10);
 
-        data.unassign(id).unwrap();
+        data.unassign(id, now()).unwrap();
         data.dequeue(id).unwrap();
         data.archive_student(id).unwrap();
         data.restore_student(id).unwrap();
@@ -1327,7 +1530,7 @@ mod tests {
 
         assert!(data.archive_computer(id).is_err());
 
-        data.unassign(StudentId::new(10)).unwrap();
+        data.unassign(StudentId::new(10), now()).unwrap();
         data.archive_computer(id).unwrap();
 
         assert!(data.computers[0].is_archived());
@@ -1338,7 +1541,7 @@ mod tests {
         let mut data = sample_data();
         let id = ComputerId::new(5);
 
-        data.unassign(StudentId::new(10)).unwrap();
+        data.unassign(StudentId::new(10), now()).unwrap();
         data.archive_computer(id).unwrap();
         data.restore_computer(id).unwrap();
 
@@ -1360,7 +1563,7 @@ mod tests {
         let mut data = sample_data();
         let id = StudentId::new(10);
 
-        data.unassign(id).unwrap();
+        data.unassign(id, now()).unwrap();
         data.dequeue(id).unwrap();
         data.notes.clear();
 
@@ -1378,7 +1581,7 @@ mod tests {
 
         assert!(data.delete_student(id).is_err());
 
-        data.unassign(id).unwrap();
+        data.unassign(id, now()).unwrap();
         assert!(data.delete_student(id).is_err());
         assert_eq!(data.students.len(), 1);
     }
@@ -1396,7 +1599,7 @@ mod tests {
         data.students.push(other);
 
         let id = StudentId::new(10);
-        data.unassign(id).unwrap();
+        data.unassign(id, now()).unwrap();
         data.dequeue(id).unwrap();
         data.delete_student(id).unwrap();
 
@@ -1408,7 +1611,7 @@ mod tests {
     fn delete_computer_removes_computer_and_layout_position() {
         let mut data = sample_data();
 
-        data.unassign(StudentId::new(10)).unwrap();
+        data.unassign(StudentId::new(10), now()).unwrap();
         data.delete_computer(ComputerId::new(5)).unwrap();
 
         assert!(data.computers.is_empty());
@@ -1664,7 +1867,7 @@ mod tests {
         let mut data = sample_data();
         let id = StudentId::new(10);
 
-        data.unassign(id).unwrap();
+        data.unassign(id, now()).unwrap();
         data.dequeue(id).unwrap();
         data.delete_student(id).unwrap();
 

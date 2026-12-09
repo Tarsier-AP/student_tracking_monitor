@@ -1,3 +1,4 @@
+use chrono::Utc;
 use eframe::egui;
 
 use crate::models::{ComputerAvailability, ComputerId};
@@ -66,7 +67,7 @@ impl ClassroomManager {
                 };
 
                 if ui.button(toggle_label).clicked() {
-                    let result = self.data.toggle_computer(id);
+                    let result = self.data.toggle_computer(id, Utc::now());
                     self.report(result, "Состояние компьютера изменено");
                 }
 

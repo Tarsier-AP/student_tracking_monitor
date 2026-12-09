@@ -6,8 +6,9 @@ use std::path::PathBuf;
 use eframe::egui;
 
 use crate::models::note::MessageId;
+use crate::models::student::TaskStatus;
 use crate::models::{ComputerDetails, ComputerId, Role, StudentId, UserId};
-use crate::storage::data::AppData;
+use crate::storage::data::{AppData, StudentDetails};
 use crate::storage::json::save_json;
 use tabs::Tab;
 
@@ -26,6 +27,13 @@ struct StudentEdit {
     id: StudentId,
     name: String,
     group: String,
+    email: String,
+    phone: String,
+    task_title: String,
+    task_status: TaskStatus,
+    task_deadline: String,
+    task_url: String,
+    repositories: String,
 }
 
 struct NoteEdit {
@@ -188,6 +196,7 @@ impl ClassroomManager {
         self.data.assign(
             self.selected_student.ok_or("Студент не выбран")?,
             computer_id,
+            Utc::now(),
         )
     }
 
@@ -197,8 +206,10 @@ impl ClassroomManager {
     }
 
     fn unassign_selected(&mut self) -> Result<(), String> {
-        self.data
-            .unassign(self.selected_student.ok_or("Студент не выбран")?)
+        self.data.unassign(
+            self.selected_student.ok_or("Студент не выбран")?,
+            Utc::now(),
+        )
     }
 
     fn unassign_from(
@@ -206,7 +217,7 @@ impl ClassroomManager {
         computer_id: ComputerId,
         student_id: StudentId,
     ) -> Result<(), String> {
-        self.data.unassign_from(computer_id, student_id)
+        self.data.unassign_from(computer_id, student_id, Utc::now())
     }
 
     fn dequeue_selected(&mut self) -> Result<(), String> {
@@ -346,8 +357,44 @@ impl ClassroomManager {
         }
     }
 
-    fn start_student_edit(&mut self, id: StudentId, name: String, group: String) {
-        self.student_edit = Some(StudentEdit { id, name, group });
+    fn start_student_edit(&mut self, id: StudentId) {
+        let Some(student) = self.data.student(id) else {
+            return;
+        };
+        let Some(user) = self
+            .data
+            .users
+            .iter()
+            .find(|user| user.id == student.user_id)
+        else {
+            return;
+        };
+
+        let task = student.task.as_ref();
+
+        self.student_edit = Some(StudentEdit {
+            id,
+            name: user.full_name.clone(),
+            group: student.group.clone(),
+            email: user.email.clone().unwrap_or_default(),
+            phone: user.phone.clone().unwrap_or_default(),
+            task_title: task.map(|task| task.title.clone()).unwrap_or_default(),
+            task_status: task.map_or(TaskStatus::NotStarted, |task| task.status),
+            task_deadline: task
+                .and_then(|task| task.deadline)
+                .map(|deadline| deadline.format("%Y-%m-%d").to_string())
+                .unwrap_or_default(),
+            task_url: task
+                .and_then(|task| task.redmine_url.as_ref())
+                .map(ToString::to_string)
+                .unwrap_or_default(),
+            repositories: student
+                .repositories
+                .iter()
+                .map(|repository| repository.as_str())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        });
     }
 
     fn draw_student_edit(&mut self, ui: &mut egui::Ui) {
@@ -363,6 +410,42 @@ impl ClassroomManager {
             ui.label("Группа");
             ui.text_edit_singleline(&mut edit.group);
         });
+        ui.horizontal(|ui| {
+            ui.label("Email");
+            ui.text_edit_singleline(&mut edit.email);
+        });
+        ui.horizontal(|ui| {
+            ui.label("Телефон");
+            ui.text_edit_singleline(&mut edit.phone);
+        });
+        ui.horizontal(|ui| {
+            ui.label("Задание");
+            ui.text_edit_singleline(&mut edit.task_title);
+        });
+        ui.horizontal(|ui| {
+            ui.label("Статус");
+            egui::ComboBox::from_id_salt("student_task_status")
+                .selected_text(edit.task_status.label())
+                .show_ui(ui, |ui| {
+                    for status in [
+                        TaskStatus::NotStarted,
+                        TaskStatus::InProgress,
+                        TaskStatus::Done,
+                    ] {
+                        ui.selectable_value(&mut edit.task_status, status, status.label());
+                    }
+                });
+        });
+        ui.horizontal(|ui| {
+            ui.label("Дедлайн (ГГГГ-ММ-ДД)");
+            ui.text_edit_singleline(&mut edit.task_deadline);
+        });
+        ui.horizontal(|ui| {
+            ui.label("Ссылка");
+            ui.text_edit_singleline(&mut edit.task_url);
+        });
+        ui.label("Репозитории (по одному в строке)");
+        ui.add(egui::TextEdit::multiline(&mut edit.repositories).desired_rows(4));
 
         let mut save = false;
         let mut cancel = false;
@@ -377,9 +460,20 @@ impl ClassroomManager {
         }
 
         if save {
-            let result = self
-                .data
-                .update_student(edit.id, edit.name.clone(), edit.group.clone());
+            let result = self.data.update_student(
+                edit.id,
+                edit.name.clone(),
+                edit.group.clone(),
+                Some(StudentDetails {
+                    email: edit.email.clone(),
+                    phone: edit.phone.clone(),
+                    task_title: edit.task_title.clone(),
+                    task_status: edit.task_status,
+                    task_deadline: edit.task_deadline.clone(),
+                    task_url: edit.task_url.clone(),
+                    repositories: edit.repositories.clone(),
+                }),
+            );
 
             if result.is_err() {
                 self.student_edit = Some(edit);
