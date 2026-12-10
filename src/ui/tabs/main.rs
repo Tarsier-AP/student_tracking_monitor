@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 
-use chrono::Utc;
 use eframe::egui;
-use egui::{Align, Align2, CursorIcon, FontId, Layout, RichText, Sense, Stroke, StrokeKind};
-
+use eframe::egui::{
+    Align, Align2, CursorIcon, FontId, Layout, RichText, Sense, Stroke, StrokeKind,
+};
+use jiff::Timestamp;
 
 use crate::models::{Computer, ComputerAvailability, ComputerId, Student, StudentId};
 use crate::ui::ClassroomManager;
@@ -453,7 +454,7 @@ impl ClassroomManager {
                 };
 
                 if widgets::small_button(ui, toggle, ButtonKind::Secondary, true).clicked() {
-                    let result = self.data.toggle_computer(computer_id, Utc::now());
+                    let result = self.data.toggle_computer(computer_id, Timestamp::now());
                     self.report(result, "Состояние компьютера изменено");
                 }
 

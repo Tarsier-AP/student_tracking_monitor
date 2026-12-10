@@ -1,8 +1,9 @@
-use std::collections::HashMap;
+use super::matches_search;
 
-use chrono::Local;
 use eframe::egui;
-use egui::RichText;
+use eframe::egui::RichText;
+use jiff::tz::TimeZone;
+use std::collections::HashMap;
 
 use crate::models::student::TaskStatus;
 use crate::models::{PresenceStatus, Role, StudentId, UserId};
@@ -72,12 +73,25 @@ impl ClassroomManager {
         widgets::divider(ui);
         ui.add_space(4.0);
 
+        ui.add(
+            egui::TextEdit::singleline(&mut self.student_search)
+                .hint_text("Поиск по имени или группе")
+                .desired_width(f32::INFINITY),
+        );
+
         let names = self.data.student_names();
         let items: Vec<(StudentId, String, String, egui::Color32)> = self
             .data
             .students
             .iter()
-            .filter(|student| self.show_archived || !student.is_archived())
+            .filter(|student| {
+                if !self.show_archived && student.is_archived() {
+                    return false;
+                }
+
+                let name = names.get(&student.id).copied().unwrap_or("");
+                matches_search(name, &student.group, &self.student_search)
+            })
             .map(|student| {
                 let name = names
                     .get(&student.id)
@@ -101,14 +115,16 @@ impl ClassroomManager {
             .collect();
 
         if items.is_empty() {
-            widgets::empty_state(
-                ui,
-                "Студентов пока нет",
-                "Добавьте первого студента кнопкой «+ Студент»",
-            );
-            return;
+            if self.student_search.trim().is_empty() {
+                widgets::empty_state(
+                    ui,
+                    "Студентов пока нет",
+                    "Добавьте первого студента кнопкой «+ Студент»",
+                );
+            } else {
+                widgets::empty_state(ui, "Ничего не найдено", "Измените поисковый запрос");
+            }
         }
-
         egui::ScrollArea::vertical()
             .id_salt("students_list")
             .auto_shrink([false, false])
@@ -260,15 +276,17 @@ impl ClassroomManager {
         }
 
         widgets::section_title(ui, "Контакты");
-        let mut contacts = Vec::new();
-        contacts.push((
-            "Email",
-            view.email.clone().unwrap_or_else(|| "—".to_owned()),
-        ));
-        contacts.push((
-            "Телефон",
-            view.phone.clone().unwrap_or_else(|| "—".to_owned()),
-        ));
+        let contacts = vec![
+            (
+                "Email",
+                view.email.clone().unwrap_or_else(|| "—".to_owned()),
+            ),
+            (
+                "Телефон",
+                view.phone.clone().unwrap_or_else(|| "—".to_owned()),
+            ),
+        ];
+
         widgets::label_value_grid(ui, "student_contacts", &contacts, 72.0);
 
         widgets::section_title(ui, "Репозитории");
@@ -314,7 +332,7 @@ impl ClassroomManager {
             task_status: task.map(|task| task.status),
             task_deadline: task
                 .and_then(|task| task.deadline)
-                .map(|deadline| deadline.format("%d.%m.%Y").to_string()),
+                .map(|deadline| deadline.strftime("%d.%m.%Y").to_string()),
             task_url: task
                 .and_then(|task| task.redmine_url.as_ref())
                 .map(ToString::to_string),
@@ -326,16 +344,16 @@ impl ClassroomManager {
             last_visit: student
                 .last_visit
                 .map(|time| {
-                    time.with_timezone(&Local)
-                        .format("%d.%m.%Y %H:%M")
+                    time.to_zoned_datetime(TimeZone::system())
+                        .strftime("%d.%m.%Y %H:%M")
                         .to_string()
                 })
                 .unwrap_or_else(|| "—".to_owned()),
             last_exit: student
                 .last_exit
                 .map(|time| {
-                    time.with_timezone(&Local)
-                        .format("%d.%m.%Y %H:%M")
+                    time.to_zoned_datetime(TimeZone::system())
+                        .strftime("%d.%m.%Y %H:%M")
                         .to_string()
                 })
                 .unwrap_or_else(|| "—".to_owned()),
@@ -375,11 +393,11 @@ impl ClassroomManager {
                 });
         });
 
-        if selected != current {
-            if let Some(id) = selected {
-                let result = self.data.set_current_user(id);
-                self.report(result, "Автор заметок выбран");
-            }
+        if selected != current
+            && let Some(id) = selected
+        {
+            let result = self.data.set_current_user(id);
+            self.report(result, "Автор заметок выбран");
         }
 
         if authors.is_empty() {
@@ -418,7 +436,7 @@ impl ClassroomManager {
                 ui.label(
                     RichText::new(format!(
                         "{author} · {}{edited}",
-                        note.created_at.format("%d.%m.%Y %H:%M")
+                        note.created_at.strftime("%d.%m.%Y %H:%M")
                     ))
                     .size(11.0)
                     .color(palette.muted),

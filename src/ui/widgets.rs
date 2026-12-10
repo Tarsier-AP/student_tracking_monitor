@@ -1,5 +1,5 @@
 use eframe::egui;
-use egui::{
+use eframe::egui::{
     Align, Align2, Color32, CursorIcon, FontId, Frame, Id, Label, Layout, Margin, Response,
     RichText, Sense, Shadow, Stroke, StrokeKind, Theme, Ui, Vec2,
 };

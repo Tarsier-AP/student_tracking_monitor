@@ -1,5 +1,5 @@
 use eframe::egui;
-use egui::RichText;
+use eframe::egui::RichText;
 
 use super::Tab;
 use crate::ui::ClassroomManager;
