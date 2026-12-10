@@ -14,11 +14,12 @@ pub enum ComputerAvailability {
 }
 
 impl ComputerAvailability {
+    #[allow(dead_code)]
     pub fn suffix(self) -> &'static str {
         match self {
             Self::Online => "",
-            Self::Offline => "- выключен",
-            Self::Maintenance => "- обслуживание",
+            Self::Offline => " · выключен",
+            Self::Maintenance => " · обслуживание",
         }
     }
 }
@@ -54,15 +55,15 @@ impl Computer {
         max_student: usize,
     ) -> Result<Self, String> {
         if name.trim().is_empty() {
-            return Err(String::from("Название компьютера не может быть пустым!"));
+            return Err(String::from("Название компьютера не может быть пустым"));
         }
 
         if room.trim().is_empty() {
-            return Err(String::from("Аудитория не может быть пустой!"));
+            return Err(String::from("Аудитория не может быть пустой"));
         }
 
         if max_student == 0 {
-            return Err(String::from("Вместимость должна быть больше нуля!"));
+            return Err(String::from("Вместимость должна быть больше нуля"));
         }
 
         Ok(Self {
@@ -82,7 +83,7 @@ impl Computer {
 
     pub fn set_name(&mut self, name: String) -> Result<(), String> {
         if name.trim().is_empty() {
-            return Err(String::from("Название компьютера не может быть пустым!"));
+            return Err(String::from("Название компьютера не может быть пустым"));
         }
 
         self.name = name;
@@ -91,7 +92,7 @@ impl Computer {
 
     pub fn set_room(&mut self, room: String) -> Result<(), String> {
         if room.trim().is_empty() {
-            return Err(String::from("Аудитория не может быть пустой!"));
+            return Err(String::from("Аудитория не может быть пустой"));
         }
 
         self.room = room;
@@ -153,11 +154,11 @@ impl Computer {
 
     pub fn set_max_student(&mut self, max_student: usize) -> Result<(), String> {
         if max_student == 0 {
-            return Err(String::from("Вместимость должна быть больше нуля!"));
+            return Err(String::from("Вместимость должна быть больше нуля"));
         }
 
         if max_student < self.current_students.len() {
-            return Err(String::from("Вместимость меньше числа сидящих студентов!"));
+            return Err(String::from("Вместимость меньше числа сидящих студентов"));
         }
 
         self.max_student = max_student;
@@ -313,13 +314,13 @@ impl Computer {
             }
         }
 
-        for student_id in &self.current_students {
+        for student_id in self.current_students.iter().rev() {
             let index = students
                 .binary_search_by_key(&student_id.0, |student| student.id.0)
                 .unwrap();
 
             students[index].join_queue();
-            queue.push_back(*student_id);
+            queue.push_front(*student_id);
         }
 
         self.current_students.clear();
@@ -926,5 +927,37 @@ mod tests {
         assert_eq!(computer.name, "PC-01");
         assert_eq!(computer.room, "Аудитория 101");
         assert_eq!(computer.max_student, 2);
+    }
+
+    #[test]
+    fn offline_students_go_to_front_of_queue() {
+        let mut computer = create_computer();
+        let mut students = [
+            Student::new(
+                StudentId::new(1),
+                crate::models::UserId::new(1),
+                String::from("ИС-21"),
+                Vec::new(),
+            )
+            .unwrap(),
+            Student::new(
+                StudentId::new(2),
+                crate::models::UserId::new(2),
+                String::from("ИС-21"),
+                Vec::new(),
+            )
+            .unwrap(),
+        ];
+
+        computer.seat(&mut students[0]).unwrap();
+        computer.seat(&mut students[1]).unwrap();
+
+        let mut queue = VecDeque::from([StudentId::new(9)]);
+        computer.toggle(&mut students, &mut queue).unwrap();
+
+        assert_eq!(
+            queue,
+            VecDeque::from([StudentId::new(1), StudentId::new(2), StudentId::new(9)])
+        );
     }
 }

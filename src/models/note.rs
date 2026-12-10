@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::UserId;
@@ -13,8 +13,8 @@ pub struct Note {
     pub sent_by: UserId,
     pub sent_to: UserId,
     pub message: String,
-    pub created_at: DateTime<Utc>,
-    pub edited_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub edited_at: Option<Timestamp>,
 }
 
 impl Note {
@@ -23,14 +23,14 @@ impl Note {
         sent_by: UserId,
         sent_to: UserId,
         message: String,
-        created_at: DateTime<Utc>,
+        created_at: Timestamp,
     ) -> Result<Self, String> {
         if message.trim().is_empty() {
-            return Err(String::from("Сообщение не может быть пустым!"));
+            return Err(String::from("Сообщение не может быть пустым"));
         }
 
         if message.chars().count() > MAX_MESSAGE_LEN {
-            return Err(format!("Сообщение длинее {MAX_MESSAGE_LEN} символов!"));
+            return Err(format!("Сообщение длиннее {MAX_MESSAGE_LEN} символов"));
         }
 
         Ok(Self {
@@ -43,13 +43,13 @@ impl Note {
         })
     }
 
-    pub fn edit(&mut self, message: String, edited_at: DateTime<Utc>) -> Result<(), String> {
+    pub fn edit(&mut self, message: String, edited_at: Timestamp) -> Result<(), String> {
         if message.trim().is_empty() {
-            return Err(String::from("Заметка не может быть пустой!"));
+            return Err(String::from("Заметка не может быть пустой"));
         }
 
         if message.chars().count() > MAX_MESSAGE_LEN {
-            return Err(format!("Сообщение длинее {MAX_MESSAGE_LEN} символов!"));
+            return Err(format!("Сообщение длиннее {MAX_MESSAGE_LEN} символов"));
         }
 
         self.message = message;
@@ -61,14 +61,13 @@ impl Note {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
 
-    fn created_at() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 24, 10, 0, 0).unwrap()
+    fn created_at() -> Timestamp {
+        "2026-11-24T10:00:00Z".parse().unwrap()
     }
 
-    fn edited_at() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 24, 11, 0, 0).unwrap()
+    fn edited_at() -> Timestamp {
+        "2026-11-24T11:00:00Z".parse().unwrap()
     }
 
     fn create_note() -> Note {
@@ -236,7 +235,7 @@ mod tests {
         note.edit(String::from("Первое изменение"), edited_at())
             .unwrap();
 
-        let second_edit = Utc.with_ymd_and_hms(2026, 11, 24, 12, 0, 0).unwrap();
+        let second_edit = "2026-11-24T12:00:00Z".parse().unwrap();
 
         note.edit(String::from("Второе изменение"), second_edit)
             .unwrap();

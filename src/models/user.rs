@@ -23,7 +23,7 @@ pub struct User {
 impl User {
     pub fn new(id: UserId, full_name: String, role: Role) -> Result<Self, String> {
         if full_name.trim().is_empty() {
-            return Err(String::from("ФИО отсуствует! Попробуйте ещё раз!"));
+            return Err(String::from("ФИО отсутствует. Попробуйте ещё раз"));
         }
 
         Ok(Self {
@@ -83,29 +83,9 @@ impl User {
         Ok(())
     }
 
-    pub fn clear_email(&mut self) {
-        self.email = None;
-    }
-
-    pub fn clear_phone(&mut self) {
-        self.phone = None;
-    }
-
-    pub fn set_role(&mut self, role: Role) {
-        self.role = role;
-    }
-
-    pub fn archive(&mut self) {
-        self.is_archived = true;
-    }
-
-    pub fn restore(&mut self) {
-        self.is_archived = false;
-    }
-
     pub fn set_full_name(&mut self, full_name: String) -> Result<(), String> {
         if full_name.trim().is_empty() {
-            return Err(String::from("ФИО отсуствует! Попробуйте ещё раз!"));
+            return Err(String::from("ФИО отсутствует. Попробуйте ещё раз"));
         }
 
         self.full_name = full_name;
@@ -116,8 +96,6 @@ impl User {
 
 #[cfg(test)]
 mod tests {
-    use crate::models::Role::Mentor;
-
     use super::*;
 
     #[test]
@@ -166,23 +144,6 @@ mod tests {
 
         assert_eq!(user.email, Some(String::from("example@gmail.com")));
         assert_eq!(user.phone, Some(String::from("+79999999999")));
-    }
-
-    #[test]
-    fn user_can_clear_contacts() {
-        let mut user = User::new(
-            UserId::new(67),
-            String::from("Акакий Акакиевич Башмачкин"),
-            Role::Student,
-        )
-        .unwrap();
-        user.set_email(String::from("example@gmail.com")).unwrap();
-        user.set_phone(String::from("+79999999999")).unwrap();
-        user.clear_email();
-        user.clear_phone();
-
-        assert_eq!(user.email, None);
-        assert_eq!(user.phone, None);
     }
 
     #[test]
@@ -264,52 +225,12 @@ mod tests {
         assert_eq!(user.phone, None);
     }
     #[test]
-    fn user_can_change_role() {
-        let mut user = User::new(
-            UserId::new(67),
-            String::from("Акакий Акакиевич Башмачкин"),
-            Role::Student,
-        )
-        .unwrap();
-        user.set_role(Mentor);
-
-        assert_eq!(user.role, Role::Mentor);
-    }
-
-    #[test]
-    fn user_can_be_archived() {
-        let mut user = User::new(
-            UserId::new(67),
-            String::from("Акакий Акакиевич Башмачкин"),
-            Role::Student,
-        )
-        .unwrap();
-        user.archive();
-
-        assert!(user.is_archived);
-    }
-
-    #[test]
-    fn user_can_be_restored() {
-        let mut user = User::new(
-            UserId::new(67),
-            String::from("Акакий Акакиевич Башмачкин"),
-            Role::Student,
-        )
-        .unwrap();
-        user.archive();
-        user.restore();
-
-        assert!(!user.is_archived);
-    }
-
-    #[test]
     fn user_new_rejects_empty_name() {
         let user = User::new(UserId::new(67), String::from(""), Role::Student);
 
         assert!(user.is_err());
 
-        assert_eq!(user.unwrap_err(), "ФИО отсуствует! Попробуйте ещё раз!")
+        assert_eq!(user.unwrap_err(), "ФИО отсутствует. Попробуйте ещё раз")
     }
 
     #[test]
@@ -318,7 +239,7 @@ mod tests {
 
         assert!(user.is_err());
 
-        assert_eq!(user.unwrap_err(), "ФИО отсуствует! Попробуйте ещё раз!")
+        assert_eq!(user.unwrap_err(), "ФИО отсутствует. Попробуйте ещё раз")
     }
 
     #[test]
@@ -396,53 +317,6 @@ mod tests {
     }
 
     #[test]
-    fn user_can_be_archived_multiple_times() {
-        let mut user = User::new(
-            UserId::new(67),
-            String::from("Акакий Акакиевич Башмачкин"),
-            Role::Student,
-        )
-        .unwrap();
-
-        user.archive();
-        user.archive();
-
-        assert!(user.is_archived);
-    }
-
-    #[test]
-    fn user_can_be_restored_multiple_times() {
-        let mut user = User::new(
-            UserId::new(67),
-            String::from("Акакий Акакиевич Башмачкин"),
-            Role::Student,
-        )
-        .unwrap();
-
-        user.archive();
-        user.restore();
-        user.restore();
-
-        assert!(!user.is_archived);
-    }
-
-    #[test]
-    fn user_can_be_archived_after_restoring() {
-        let mut user = User::new(
-            UserId::new(67),
-            String::from("Акакий Акакиевич Башмачкин"),
-            Role::Student,
-        )
-        .unwrap();
-
-        user.archive();
-        user.restore();
-        user.archive();
-
-        assert!(user.is_archived);
-    }
-
-    #[test]
     fn user_can_change_full_name_multiple_times() {
         let mut user = User::new(
             UserId::new(67),
@@ -458,21 +332,6 @@ mod tests {
     }
 
     #[test]
-    fn user_can_change_role_multiple_times() {
-        let mut user = User::new(
-            UserId::new(67),
-            String::from("Акакий Акакиевич Башмачкин"),
-            Role::Student,
-        )
-        .unwrap();
-
-        user.set_role(Role::Mentor);
-        user.set_role(Role::Supervisor);
-
-        assert_eq!(user.role, Role::Supervisor);
-    }
-
-    #[test]
     fn user_keeps_id_after_modifications() {
         let mut user = User::new(
             UserId::new(67),
@@ -484,8 +343,8 @@ mod tests {
         user.set_full_name(String::from("Иван Иванов")).unwrap();
         user.set_email(String::from("ivan@example.com")).unwrap();
         user.set_phone(String::from("+79999999999")).unwrap();
-        user.set_role(Role::Mentor);
-        user.archive();
+        user.role = Role::Mentor;
+        user.is_archived = true;
 
         assert_eq!(user.id, UserId::new(67));
     }

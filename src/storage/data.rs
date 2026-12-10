@@ -3,10 +3,10 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::logic::{assignment, layout, queue};
-use crate::models::note::{MAX_MESSAGE_LEN, MessageId};
+use crate::models::note::MessageId;
 use crate::models::student::{TaskStatus, parse_repositories, parse_task};
 use crate::models::{
     Computer, ComputerAvailability, ComputerDetails, ComputerId, ComputerPosition, Note,
@@ -26,9 +26,11 @@ pub struct StudentDetails {
     pub repositories: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppData {
+    #[serde(default = "default_schema_version")]
+    pub schema_version: u32,
     pub users: Vec<User>,
     pub students: Vec<Student>,
     pub computers: Vec<Computer>,
@@ -40,6 +42,29 @@ pub struct AppData {
     pub next_student_id: u64,
     pub next_computer_id: u64,
     pub next_note_id: u64,
+}
+
+fn default_schema_version() -> u32 {
+    1
+}
+
+impl Default for AppData {
+    fn default() -> Self {
+        Self {
+            schema_version: 1,
+            users: Vec::new(),
+            students: Vec::new(),
+            computers: Vec::new(),
+            current_user: None,
+            notes: Vec::new(),
+            queue: VecDeque::new(),
+            room_layout: RoomLayout::default(),
+            next_user_id: 0,
+            next_student_id: 0,
+            next_computer_id: 0,
+            next_note_id: 0,
+        }
+    }
 }
 
 impl AppData {
@@ -121,6 +146,12 @@ impl AppData {
     // MARK: Validation
 
     pub fn validate(&self) -> Result<(), String> {
+        if self.schema_version > 1 {
+            return Err(format!(
+                "Файл создан в более новой версии приложения (schema_version {}). Обновитье приложение.",
+                self.schema_version
+            ));
+        }
         let user_ids: HashSet<UserId> = self.users.iter().map(|user| user.id).collect();
 
         if user_ids.len() != self.users.len() {
@@ -129,7 +160,7 @@ impl AppData {
 
         for pair in self.users.windows(2) {
             if pair[0].id.0 >= pair[1].id.0 {
-                return Err(String::from("Пользователи с не возрастным id"));
+                return Err(String::from("Пользователи с невозрастающим id"));
             }
         }
 
@@ -142,7 +173,7 @@ impl AppData {
 
         for pair in self.students.windows(2) {
             if pair[0].id.0 >= pair[1].id.0 {
-                return Err(String::from("Студенты с не возрастным id"));
+                return Err(String::from("Студенты с невозрастающим id"));
             }
         }
 
@@ -195,7 +226,7 @@ impl AppData {
 
         for pair in self.computers.windows(2) {
             if pair[0].id.0 >= pair[1].id.0 {
-                return Err(String::from("Компьютеры с не возрастным id"));
+                return Err(String::from("Компьютеры с невозрастающим id"));
             }
         }
 
@@ -375,7 +406,7 @@ impl AppData {
         &mut self,
         student_id: StudentId,
         computer_id: ComputerId,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), String> {
         let student = self.student_index(student_id).ok_or("Студент не найден")?;
         let computer = self
@@ -392,7 +423,7 @@ impl AppData {
         Ok(())
     }
 
-    pub fn unassign(&mut self, student_id: StudentId, now: DateTime<Utc>) -> Result<(), String> {
+    pub fn unassign(&mut self, student_id: StudentId, now: Timestamp) -> Result<(), String> {
         let student = self.student_index(student_id).ok_or("Студент не найден")?;
         let computer = self
             .computers
@@ -407,7 +438,7 @@ impl AppData {
         &mut self,
         computer_id: ComputerId,
         student_id: StudentId,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), String> {
         let computer = self
             .computer_index(computer_id)
@@ -425,7 +456,7 @@ impl AppData {
         &mut self,
         student: usize,
         computer: usize,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), String> {
         assignment::unassign_student(
             &mut self.students[student],
@@ -527,7 +558,7 @@ impl AppData {
 
     // MARK: Changes
 
-    pub fn toggle_computer(&mut self, id: ComputerId, now: DateTime<Utc>) -> Result<(), String> {
+    pub fn toggle_computer(&mut self, id: ComputerId, now: Timestamp) -> Result<(), String> {
         let index = self
             .computer_index(id)
             .ok_or_else(|| "Компьютер не найден".to_string())?;
@@ -663,7 +694,7 @@ impl AppData {
         &mut self,
         sent_to: UserId,
         message: String,
-        created_at: DateTime<Utc>,
+        created_at: Timestamp,
     ) -> Result<MessageId, String> {
         let sent_by = self.current_user.ok_or("Текущий пользователь не выбран")?;
 
@@ -700,7 +731,7 @@ impl AppData {
         &mut self,
         id: MessageId,
         message: String,
-        edited_at: DateTime<Utc>,
+        edited_at: Timestamp,
     ) -> Result<(), String> {
         let index = self.note_index(id).ok_or("Заметка не найдена")?;
         let current_user = self.current_user.ok_or("Текущий пользователь не выбран")?;
@@ -811,20 +842,19 @@ impl AppData {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::note::MessageId;
+    use crate::models::note::{MAX_MESSAGE_LEN, MessageId};
     use crate::models::student::{Task, TaskStatus};
     use crate::models::{
         ComputerAvailability, ComputerPosition, Note, PresenceStatus, Role, StudentId, UserId,
     };
-    use chrono::{NaiveDate, TimeZone, Utc};
     use url::Url;
 
-    fn later() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 24, 11, 0, 0).unwrap()
+    fn later() -> Timestamp {
+        "2026-11-24T11:00:00Z".parse().unwrap()
     }
 
-    fn now() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 24, 12, 0, 0).unwrap()
+    fn now() -> Timestamp {
+        "2026-11-24T12:00:00Z".parse().unwrap()
     }
 
     fn sample_data() -> AppData {
@@ -847,7 +877,7 @@ mod tests {
                 title: "Реализовать авторизацию".into(),
                 redmine_url: Some(Url::parse("https://redmine.example.com/issues/123").unwrap()),
                 status: TaskStatus::InProgress,
-                deadline: Some(NaiveDate::from_ymd_opt(2026, 12, 31).unwrap()),
+                deadline: Some(jiff::civil::date(2026, 12, 31)),
             })
             .unwrap();
 
@@ -861,7 +891,7 @@ mod tests {
 
         computer.seat(&mut student).unwrap();
 
-        let timestamp = Utc.with_ymd_and_hms(2026, 11, 24, 10, 0, 0).unwrap();
+        let timestamp = "2026-11-24T10:00:00Z".parse().unwrap();
 
         let note = Note::new(
             MessageId::new(1),
@@ -1367,10 +1397,7 @@ mod tests {
         let task = data.students[0].task.as_ref().unwrap();
         assert_eq!(task.title, "Новая задача");
         assert_eq!(task.status, TaskStatus::Done);
-        assert_eq!(
-            task.deadline,
-            Some(NaiveDate::from_ymd_opt(2027, 1, 31).unwrap())
-        );
+        assert_eq!(task.deadline, Some(jiff::civil::date(2027, 1, 31)));
         assert_eq!(
             task.redmine_url,
             Some(Url::parse("https://redmine.example.com/issues/7").unwrap())
@@ -1679,7 +1706,7 @@ mod tests {
         );
 
         data.current_user = Some(UserId::new(1));
-        data.users[0].archive();
+        data.users[0].is_archived = true;
         assert!(
             data.add_note(UserId::new(1), String::from("Текст"), later())
                 .is_err()
@@ -1698,7 +1725,7 @@ mod tests {
 
         let recipient = data.add_user(String::from("Пётр"), Role::Mentor).unwrap();
         let index = data.user_index(recipient).unwrap();
-        data.users[index].archive();
+        data.users[index].is_archived = true;
 
         assert!(
             data.add_note(recipient, String::from("Текст"), later())
@@ -1962,5 +1989,20 @@ mod tests {
         assert_eq!(data.user_index(UserId::new(1)), Some(0));
         assert_eq!(data.user_index(UserId::new(5)), Some(4));
         assert_eq!(data.user_index(UserId::new(99)), None);
+    }
+
+    #[test]
+    fn missing_schema_version_defaults_to_one() {
+        let loaded: AppData = serde_json::from_str("{\"users\": []}").unwrap();
+
+        assert_eq!(loaded.schema_version, 1);
+    }
+
+    #[test]
+    fn newer_schema_version_fails_validation() {
+        let mut data = sample_data();
+        data.schema_version = 2;
+
+        assert!(data.validate().is_err());
     }
 }
