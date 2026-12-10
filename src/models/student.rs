@@ -1,4 +1,4 @@
-use chrono::{DateTime, NaiveDate, Utc};
+use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -45,7 +45,7 @@ pub struct Task {
     pub title: String,
     pub redmine_url: Option<Url>,
     pub status: TaskStatus,
-    pub deadline: Option<NaiveDate>,
+    pub deadline: Option<Date>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -56,8 +56,8 @@ pub struct Student {
     presence_status: PresenceStatus,
     pub task: Option<Task>,
     pub repositories: Vec<Url>,
-    pub last_visit: Option<DateTime<Utc>>,
-    pub last_exit: Option<DateTime<Utc>>,
+    pub last_visit: Option<Timestamp>,
+    pub last_exit: Option<Timestamp>,
     is_archived: bool,
 }
 
@@ -147,11 +147,11 @@ impl Student {
             .any(|(index, repository)| repositories[..index].contains(repository))
     }
 
-    pub fn set_last_visit(&mut self, last_visit: DateTime<Utc>) {
+    pub fn set_last_visit(&mut self, last_visit: Timestamp) {
         self.last_visit = Some(last_visit)
     }
 
-    pub fn set_last_exit(&mut self, last_exit: DateTime<Utc>) {
+    pub fn set_last_exit(&mut self, last_exit: Timestamp) {
         self.last_exit = Some(last_exit)
     }
 
@@ -190,7 +190,7 @@ pub fn parse_task(
         None
     } else {
         Some(
-            NaiveDate::parse_from_str(deadline_text, "%Y-%m-%d")
+            Date::strptime("%Y-%m-%d", deadline_text)
                 .map_err(|_| String::from("Неверная дата дедлайна"))?,
         )
     };
@@ -255,8 +255,11 @@ pub fn parse_repositories(text: &str) -> Result<Vec<Url>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{NaiveDate, TimeZone, Utc};
     use url::Url;
+
+    fn timestamp(text: &str) -> Timestamp {
+        text.parse().unwrap()
+    }
 
     fn create_student() -> Student {
         Student::new(
@@ -285,7 +288,7 @@ mod tests {
             title: String::from("Реализовать авторизацию"),
             redmine_url: Some(Url::parse("https://redmine.example.com/issues/123").unwrap()),
             status: TaskStatus::NotStarted,
-            deadline: Some(NaiveDate::from_ymd_opt(2026, 12, 31).unwrap()),
+            deadline: Some(jiff::civil::date(2026, 12, 31)),
         }
     }
 
@@ -321,10 +324,7 @@ mod tests {
         .unwrap()
         .unwrap();
 
-        assert_eq!(
-            task.deadline,
-            Some(NaiveDate::from_ymd_opt(2026, 12, 31).unwrap())
-        );
+        assert_eq!(task.deadline, Some(jiff::civil::date(2026, 12, 31)));
         assert_eq!(
             task.redmine_url,
             Some(Url::parse("https://redmine.example.com/issues/1").unwrap())
@@ -630,10 +630,7 @@ mod tests {
     fn student_can_set_last_visit() {
         let mut student = create_student();
 
-        let visit = Utc
-            .with_ymd_and_hms(2026, 11, 24, 9, 30, 0)
-            .single()
-            .unwrap();
+        let visit = timestamp("2026-11-24T09:30:00Z");
 
         student.set_last_visit(visit);
 
@@ -644,15 +641,9 @@ mod tests {
     fn student_can_update_last_visit() {
         let mut student = create_student();
 
-        let first_visit = Utc
-            .with_ymd_and_hms(2026, 11, 24, 9, 30, 0)
-            .single()
-            .unwrap();
+        let first_visit = timestamp("2026-11-24T09:30:00Z");
 
-        let second_visit = Utc
-            .with_ymd_and_hms(2026, 11, 25, 10, 0, 0)
-            .single()
-            .unwrap();
+        let second_visit = timestamp("2026-11-25T10:00:00Z");
 
         student.set_last_visit(first_visit);
         student.set_last_visit(second_visit);
@@ -664,10 +655,7 @@ mod tests {
     fn student_can_set_last_exit() {
         let mut student = create_student();
 
-        let exit = Utc
-            .with_ymd_and_hms(2026, 11, 24, 15, 45, 0)
-            .single()
-            .unwrap();
+        let exit = timestamp("2026-11-24T15:45:00Z");
 
         student.set_last_exit(exit);
 
@@ -678,15 +666,9 @@ mod tests {
     fn student_can_update_last_exit() {
         let mut student = create_student();
 
-        let first_exit = Utc
-            .with_ymd_and_hms(2026, 11, 24, 15, 45, 0)
-            .single()
-            .unwrap();
+        let first_exit = timestamp("2026-11-24T15:45:00Z");
 
-        let second_exit = Utc
-            .with_ymd_and_hms(2026, 11, 25, 16, 30, 0)
-            .single()
-            .unwrap();
+        let second_exit = timestamp("2026-11-25T16:30:00Z");
 
         student.set_last_exit(first_exit);
         student.set_last_exit(second_exit);
@@ -739,10 +721,7 @@ mod tests {
 
         let repository = github_url();
 
-        let visit = Utc
-            .with_ymd_and_hms(2026, 11, 24, 9, 30, 0)
-            .single()
-            .unwrap();
+        let visit = timestamp("2026-11-24T09:30:00Z");
 
         student.set_repositories(vec![repository.clone()]).unwrap();
         student.set_task(create_task()).unwrap();

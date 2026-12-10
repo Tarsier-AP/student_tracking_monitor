@@ -1,14 +1,10 @@
 use eframe::egui;
-use egui::style::WidgetVisuals;
-use egui::{
+use eframe::egui::style::WidgetVisuals;
+use eframe::egui::{
     Color32, CornerRadius, FontId, Margin, Shadow, Stroke, TextStyle, Theme, ThemePreference,
     Visuals,
 };
 
-/// Colors used by the custom-painted parts of the interface.
-///
-/// The stock egui widgets read their colors from the [`Visuals`] installed below,
-/// so both paths share one palette per theme.
 #[derive(Clone, Copy)]
 pub(crate) struct Palette {
     pub bg: Color32,
@@ -155,13 +151,14 @@ fn visuals(palette: Palette, dark: bool) -> Visuals {
     visuals.extreme_bg_color = palette.raised;
     visuals.text_edit_bg_color = Some(palette.raised);
     visuals.faint_bg_color = palette.card;
-    visuals.code_bg_color = palette.raised;
+    visuals.code.bg_color = palette.raised;
     visuals.hyperlink_color = palette.accent;
     visuals.warn_fg_color = palette.amber;
     visuals.error_fg_color = palette.error;
     visuals.weak_text_alpha = 0.75;
     visuals.disabled_alpha = 0.45;
-    visuals.striped = false;
+    visuals.grid.striped = false;
+    visuals.table.striped = false;
     visuals.button_frame = true;
 
     visuals.selection.bg_fill = palette.accent_fill;
