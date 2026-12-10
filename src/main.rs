@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use eframe::egui::ViewportBuilder;
 
 mod logic;
@@ -6,6 +8,15 @@ mod storage;
 mod ui;
 
 fn main() -> eframe::Result {
+    let path = std::env::args()
+        .nth(1)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::current_dir()
+                .unwrap_or_default()
+                .join("classroom.json")
+        });
+
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_title("ClassroomManager")
@@ -16,9 +27,9 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "ClassroomManager",
         options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             ui::theme::install(&cc.egui_ctx);
-            Ok(Box::new(ui::ClassroomManager::new()))
+            Ok(Box::new(ui::ClassroomManager::new(path)))
         }),
     )
 }

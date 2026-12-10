@@ -314,13 +314,13 @@ impl Computer {
             }
         }
 
-        for student_id in &self.current_students {
+        for student_id in self.current_students.iter().rev() {
             let index = students
                 .binary_search_by_key(&student_id.0, |student| student.id.0)
                 .unwrap();
 
             students[index].join_queue();
-            queue.push_back(*student_id);
+            queue.push_front(*student_id);
         }
 
         self.current_students.clear();
@@ -927,5 +927,37 @@ mod tests {
         assert_eq!(computer.name, "PC-01");
         assert_eq!(computer.room, "Аудитория 101");
         assert_eq!(computer.max_student, 2);
+    }
+
+    #[test]
+    fn offline_students_go_to_front_of_queue() {
+        let mut computer = create_computer();
+        let mut students = [
+            Student::new(
+                StudentId::new(1),
+                crate::models::UserId::new(1),
+                String::from("ИС-21"),
+                Vec::new(),
+            )
+            .unwrap(),
+            Student::new(
+                StudentId::new(2),
+                crate::models::UserId::new(2),
+                String::from("ИС-21"),
+                Vec::new(),
+            )
+            .unwrap(),
+        ];
+
+        computer.seat(&mut students[0]).unwrap();
+        computer.seat(&mut students[1]).unwrap();
+
+        let mut queue = VecDeque::from([StudentId::new(9)]);
+        computer.toggle(&mut students, &mut queue).unwrap();
+
+        assert_eq!(
+            queue,
+            VecDeque::from([StudentId::new(1), StudentId::new(2), StudentId::new(9)])
+        );
     }
 }

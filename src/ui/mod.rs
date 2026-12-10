@@ -2,11 +2,12 @@ mod tabs;
 pub(crate) mod theme;
 pub(crate) mod widgets;
 
-use chrono::Utc;
+use jiff::Timestamp;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
-use egui::{Align, Layout, Margin, RichText, Stroke, ThemePreference};
+use eframe::egui::{Align, Layout, Margin, RichText, Stroke, ThemePreference};
 
 use crate::models::note::MessageId;
 use crate::models::student::TaskStatus;
@@ -61,16 +62,16 @@ pub(crate) enum CreateForm {
 
 pub struct ClassroomManager {
     data: AppData,
+    last_good: AppData,
     path: PathBuf,
     load_error: Option<String>,
     tab: Tab,
     theme: ThemePreference,
     selected_student: Option<StudentId>,
     selected_computer: Option<ComputerId>,
-    tab: Tab,
-    last_good: AppData,
     message: Option<String>,
     message_is_error: bool,
+    message_at: Option<Instant>,
     show_archived: bool,
     create_form: Option<CreateForm>,
     new_student_name: String,
@@ -86,14 +87,12 @@ pub struct ClassroomManager {
     delete_target: Option<DeleteTarget>,
     note_text: String,
     notes_limit: usize,
+    student_search: String,
+    computer_search: String,
 }
 
 impl ClassroomManager {
-    pub fn new() -> Self {
-        let path = std::env::current_dir()
-            .unwrap_or_default()
-            .join("classroom.json");
-
+    pub fn new(path: PathBuf) -> Self {
         let (mut data, load_error) = match AppData::load(&path) {
             Ok(data) => (data, None),
             Err(error) => (
@@ -105,13 +104,19 @@ impl ClassroomManager {
             ),
         };
 
-        if load_error.is_none() && data.normalize_layout().unwrap_or(false) {
-            let _ = save_json(&path, &data);
+        let mut startup_error = None;
+
+        if load_error.is_none()
+            && data.normalize_layout().unwrap_or(false)
+            && let Err(error) = save_json(&path, &data)
+        {
+            startup_error = Some(format!("Не удалось сохранить {}: {error}", path.display()));
         }
 
         let last_good = data.clone();
+        let first_computer = data.computers.first().map(|computer| computer.id);
 
-        Self {
+        let mut manager = Self {
             data,
             last_good,
             path,
@@ -122,6 +127,7 @@ impl ClassroomManager {
             selected_computer: first_computer,
             message: None,
             message_is_error: false,
+            message_at: None,
             show_archived: false,
             create_form: None,
             new_student_name: String::new(),
@@ -137,42 +143,64 @@ impl ClassroomManager {
             delete_target: None,
             note_text: String::new(),
             notes_limit: 50,
+            student_search: String::new(),
+            computer_search: String::new(),
+        };
+
+        if let Some(error) = startup_error {
+            manager.set_message(error, true);
+        }
+
+        manager
+    }
+
+    fn set_message(&mut self, text: String, is_error: bool) {
+        self.message = Some(text);
+        self.message_is_error = is_error;
+        self.message_at = Some(Instant::now());
+    }
+
+    fn expire_message(&mut self, ctx: &egui::Context) {
+        let Some(at) = self.message_at else {
+            return;
+        };
+
+        let lifetime = if self.message_is_error { 15 } else { 8 };
+
+        if at.elapsed() >= Duration::from_secs(lifetime) {
+            self.message = None;
+            self.message_at = None;
+        } else {
+            ctx.request_repaint_after(Duration::from_secs(1));
         }
     }
 
     fn save(&mut self) {
-        if let Some(error) = &self.load_error {
-            self.message = Some(format!("Изменения не сохранены: {error}"));
-            self.message_is_error = true;
+        if let Some(error) = &self.load_error.clone() {
+            self.set_message(format!("Изменения не сохранены: {error}"), true);
             return;
         }
 
         if let Err(error) = commit_or_rollback(&mut self.data, &mut self.last_good) {
-            self.message = Some(format!("Изменения отменены: {error}"));
-            self.message_is_error = true;
+            self.set_message(format!("Изменения отменены: {error}"), true);
             return;
         }
 
         if let Err(error) = save_json(&self.path, &self.data) {
-            self.message = Some(format!(
-                "Не удалось сохранить {}: {error}",
-                self.path.display()
-            ));
-            self.message_is_error = true;
+            self.set_message(
+                format!("Не удалось сохранить {}: {error}", self.path.display()),
+                true,
+            );
         }
     }
 
     fn report(&mut self, result: Result<(), String>, success: &str) {
         match result {
             Ok(()) => {
-                self.message = Some(success.to_owned());
-                self.message_is_error = false;
+                self.set_message(success.to_owned(), false);
                 self.save();
             }
-            Err(error) => {
-                self.message = Some(error);
-                self.message_is_error = true;
-            }
+            Err(error) => self.set_message(error, true),
         }
     }
 
@@ -211,7 +239,7 @@ impl ClassroomManager {
 
     fn add_note(&mut self, recipient: UserId) -> Result<(), String> {
         self.data
-            .add_note(recipient, self.note_text.clone(), Utc::now())?;
+            .add_note(recipient, self.note_text.clone(), Timestamp::now())?;
         self.note_text.clear();
         Ok(())
     }
@@ -220,7 +248,7 @@ impl ClassroomManager {
         self.data.assign(
             self.selected_student.ok_or("Студент не выбран")?,
             computer_id,
-            Utc::now(),
+            Timestamp::now(),
         )
     }
 
@@ -232,7 +260,7 @@ impl ClassroomManager {
     fn unassign_selected(&mut self) -> Result<(), String> {
         self.data.unassign(
             self.selected_student.ok_or("Студент не выбран")?,
-            Utc::now(),
+            Timestamp::now(),
         )
     }
 
@@ -241,7 +269,8 @@ impl ClassroomManager {
         computer_id: ComputerId,
         student_id: StudentId,
     ) -> Result<(), String> {
-        self.data.unassign_from(computer_id, student_id, Utc::now())
+        self.data
+            .unassign_from(computer_id, student_id, Timestamp::now())
     }
 
     fn dequeue_selected(&mut self) -> Result<(), String> {
@@ -291,7 +320,7 @@ impl ClassroomManager {
             task_status: task.map_or(TaskStatus::NotStarted, |task| task.status),
             task_deadline: task
                 .and_then(|task| task.deadline)
-                .map(|deadline| deadline.format("%Y-%m-%d").to_string())
+                .map(|deadline| deadline.strftime("%Y-%m-%d").to_string())
                 .unwrap_or_default(),
             task_url: task
                 .and_then(|task| task.redmine_url.as_ref())
@@ -800,7 +829,7 @@ impl ClassroomManager {
         if action.save {
             let result = self
                 .data
-                .edit_note(edit.id, edit.message.clone(), Utc::now());
+                .edit_note(edit.id, edit.message.clone(), Timestamp::now());
 
             if result.is_err() {
                 self.note_edit = Some(edit);
@@ -897,6 +926,7 @@ impl eframe::App for ClassroomManager {
 
         let ctx = ui.ctx().clone();
         self.draw_modals(&ctx);
+        self.expire_message(&ctx);
     }
 }
 
@@ -931,18 +961,11 @@ mod tests {
     fn valid_data() -> AppData {
         let mut data = AppData::default();
 
-        data.users.push(
-            User::new(UserId::new(1), "Иван Иванов".into(), Role::Mentor).unwrap(),
-        );
+        data.users
+            .push(User::new(UserId::new(1), "Иван Иванов".into(), Role::Mentor).unwrap());
 
         data.students.push(
-            Student::new(
-                StudentId::new(10),
-                UserId::new(1),
-                "ИС-21".into(),
-                vec![],
-            )
-            .unwrap(),
+            Student::new(StudentId::new(10), UserId::new(1), "ИС-21".into(), vec![]).unwrap(),
         );
 
         data
@@ -966,13 +989,7 @@ mod tests {
         let mut data = valid_data();
 
         data.students.push(
-            Student::new(
-                StudentId::new(10),
-                UserId::new(1),
-                "ИС-21".into(),
-                vec![],
-            )
-            .unwrap(),
+            Student::new(StudentId::new(10), UserId::new(1), "ИС-21".into(), vec![]).unwrap(),
         );
 
         let result = commit_or_rollback(&mut data, &mut last_good);
