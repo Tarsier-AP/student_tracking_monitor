@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -12,8 +11,6 @@ use crate::models::{
     Computer, ComputerAvailability, ComputerDetails, ComputerId, ComputerPosition, Note,
     PresenceStatus, Role, RoomLayout, Student, StudentId, User, UserId,
 };
-
-use crate::storage::json::load_json_or_default;
 
 #[derive(Debug, Clone)]
 pub struct StudentDetails {
@@ -69,11 +66,6 @@ impl Default for AppData {
 
 impl AppData {
     // MARK: Loading
-
-    pub fn load(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
-        let data: Self = load_json_or_default(path)?;
-        Ok(data.finish_load()?)
-    }
 
     pub fn finish_load(mut self) -> Result<Self, String> {
         self.normalize_note_counter();

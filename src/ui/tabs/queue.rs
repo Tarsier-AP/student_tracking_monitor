@@ -9,12 +9,12 @@ use crate::ui::widgets::{self, ButtonKind};
 impl ClassroomManager {
     pub(crate) fn draw_queue(&mut self, ui: &mut egui::Ui) {
         let palette = palette(ui.ctx());
-        let names = self.data.student_names();
+        let names = self.session.data().student_names();
 
         ui.horizontal(|ui| {
             ui.label(RichText::new("Очередь").size(18.0).color(palette.text));
             ui.label(
-                RichText::new(self.data.queue.len().to_string())
+                RichText::new(self.session.data().queue.len().to_string())
                     .monospace()
                     .size(13.0)
                     .color(palette.muted),
@@ -29,7 +29,7 @@ impl ClassroomManager {
         widgets::divider(ui);
         ui.add_space(4.0);
 
-        if self.data.queue.is_empty() {
+        if self.session.data().queue.is_empty() {
             widgets::empty_state(
                 ui,
                 "Очередь пуста",
@@ -39,14 +39,16 @@ impl ClassroomManager {
         }
 
         let items: Vec<(usize, crate::models::StudentId, String, String)> = self
-            .data
+            .session
+            .data()
             .queue
             .iter()
             .enumerate()
             .map(|(index, id)| {
                 let name = names.get(id).copied().unwrap_or("Без имени").to_owned();
                 let meta = self
-                    .data
+                    .session
+                    .data()
                     .student(*id)
                     .map(|student| {
                         format!("{} · {}", student.group, student.presence_status().label())
@@ -92,7 +94,13 @@ impl ClassroomManager {
             return;
         };
 
-        let Some(position) = self.data.queue.iter().position(|id| *id == student_id) else {
+        let Some(position) = self
+            .session
+            .data()
+            .queue
+            .iter()
+            .position(|id| *id == student_id)
+        else {
             widgets::empty_state(
                 ui,
                 "Студент не в очереди",
@@ -101,18 +109,20 @@ impl ClassroomManager {
             return;
         };
 
-        if self.data.student(student_id).is_none() {
+        if self.session.data().student(student_id).is_none() {
             self.selected_student = None;
             return;
         }
 
         let student = self
-            .data
+            .session
+            .data()
             .student(student_id)
             .expect("student checked above");
 
         let name = self
-            .data
+            .session
+            .data()
             .student_names()
             .get(&student_id)
             .copied()

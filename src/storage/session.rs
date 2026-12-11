@@ -39,6 +39,10 @@ impl Session {
         &self.data
     }
 
+    pub fn location(&self) -> String {
+        self.store.location()
+    }
+
     pub fn change(
         &mut self,
         f: impl FnOnce(&mut AppData) -> Result<(), String>,
@@ -148,6 +152,29 @@ mod tests {
         assert_eq!(session.last_good.users.len(), 2);
         assert_eq!(session.last_good.students.len(), 1);
         assert_eq!(session.last_good.students[0].id, StudentId::new(10));
+    }
+
+    #[test]
+    fn invalid_data_is_rolled_back() {
+        let mut session = Session::open(Box::new(MemoryStore::new(valid_data())));
+
+        let result = session.change(|data| {
+            data.students.push(
+                Student::new(
+                    StudentId::new(10),
+                    UserId::new(1),
+                    "ИС-21".into(),
+                    Vec::new(),
+                )
+                .unwrap(),
+            );
+            Ok(())
+        });
+
+        assert!(result.is_err());
+        assert_eq!(session.data().students.len(), 1);
+        assert_eq!(session.data().students[0].id, StudentId::new(10));
+        assert_eq!(session.data().users.len(), 1);
     }
 
     #[test]

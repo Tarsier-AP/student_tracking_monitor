@@ -33,12 +33,13 @@ impl ClassroomManager {
     pub(crate) fn draw_computers(&mut self, ui: &mut eframe::egui::Ui) {
         let palette = palette(ui.ctx());
         let active = self
-            .data
+            .session
+            .data()
             .computers
             .iter()
             .filter(|computer| !computer.is_archived())
             .count();
-        let archived = self.data.computers.len() - active;
+        let archived = self.session.data().computers.len() - active;
 
         ui.horizontal(|ui| {
             ui.label(RichText::new("Компьютеры").size(18.0).color(palette.text));
@@ -81,7 +82,8 @@ impl ClassroomManager {
         ui.add_space(4.0);
 
         let items: Vec<(ComputerId, String, String, eframe::egui::Color32, String)> = self
-            .data
+            .session
+            .data()
             .computers
             .iter()
             .filter(|computer| {
@@ -216,7 +218,9 @@ impl ClassroomManager {
                 "Включить"
             };
             if widgets::small_button(ui, toggle_label, ButtonKind::Secondary, true).clicked() {
-                let result = self.data.toggle_computer(computer_id, Timestamp::now());
+                let result = self
+                    .session
+                    .change(|data| data.toggle_computer(computer_id, Timestamp::now()));
                 self.report(result, "Состояние компьютера изменено");
             }
 
@@ -231,11 +235,13 @@ impl ClassroomManager {
                 "В архив"
             };
             if widgets::small_button(ui, archive_label, ButtonKind::Quiet, true).clicked() {
-                let result = if view.archived {
-                    self.data.restore_computer(computer_id)
-                } else {
-                    self.data.archive_computer(computer_id)
-                };
+                let result = self.session.change(|data| {
+                    if view.archived {
+                        data.restore_computer(computer_id)
+                    } else {
+                        data.archive_computer(computer_id)
+                    }
+                });
                 let message = if view.archived {
                     "Компьютер восстановлен"
                 } else {
@@ -288,7 +294,7 @@ impl ClassroomManager {
     }
 
     fn computer_view(&self, computer_id: ComputerId) -> Option<ComputerView> {
-        let computer = self.data.computer(computer_id)?;
+        let computer = self.session.data().computer(computer_id)?;
 
         Some(ComputerView {
             name: computer.name.clone(),
@@ -310,11 +316,12 @@ impl ClassroomManager {
         computer_id: ComputerId,
     ) {
         let palette = palette(ui.ctx());
-        let Some(computer) = self.data.computer(computer_id) else {
+        let data = self.session.data();
+        let Some(computer) = data.computer(computer_id) else {
             return;
         };
 
-        let names = self.data.student_names();
+        let names = data.student_names();
         let seated: Vec<(StudentId, String)> = computer
             .students()
             .iter()
@@ -325,8 +332,7 @@ impl ClassroomManager {
                 )
             })
             .collect();
-        let eligible: Vec<(StudentId, String)> = self
-            .data
+        let eligible: Vec<(StudentId, String)> = data
             .students
             .iter()
             .filter(|student| computer.can_seat(student).is_ok())

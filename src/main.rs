@@ -24,12 +24,16 @@ fn main() -> eframe::Result {
             .with_min_inner_size([900.0, 560.0]),
         ..Default::default()
     };
+
+    let store = storage::store::JsonFileStore::new(path);
+    let session = storage::session::Session::open(Box::new(store));
+
     eframe::run_native(
         "ClassroomManager",
         options,
         Box::new(move |cc| {
             ui::theme::install(&cc.egui_ctx);
-            Ok(Box::new(ui::ClassroomManager::new(path)))
+            Ok(Box::new(ui::ClassroomManager::new(session)))
         }),
     )
 }

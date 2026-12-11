@@ -3,7 +3,7 @@ pub(crate) mod theme;
 pub(crate) mod widgets;
 
 use jiff::Timestamp;
-use std::path::PathBuf;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -12,8 +12,8 @@ use eframe::egui::{Align, Layout, Margin, RichText, Stroke, ThemePreference};
 use crate::models::note::MessageId;
 use crate::models::student::TaskStatus;
 use crate::models::{ComputerDetails, ComputerId, Role, StudentId, UserId};
-use crate::storage::data::{AppData, StudentDetails};
-use crate::storage::json::save_json;
+use crate::storage::data::StudentDetails;
+use crate::storage::session::Session;
 use tabs::Tab;
 use theme::palette;
 use widgets::ButtonKind;
@@ -61,10 +61,7 @@ pub(crate) enum CreateForm {
 }
 
 pub struct ClassroomManager {
-    data: AppData,
-    last_good: AppData,
-    path: PathBuf,
-    load_error: Option<String>,
+    session: Session,
     tab: Tab,
     theme: ThemePreference,
     selected_student: Option<StudentId>,
@@ -92,35 +89,11 @@ pub struct ClassroomManager {
 }
 
 impl ClassroomManager {
-    pub fn new(path: PathBuf) -> Self {
-        let (mut data, load_error) = match AppData::load(&path) {
-            Ok(data) => (data, None),
-            Err(error) => (
-                AppData::default(),
-                Some(format!(
-                    "Не удалось загрузить {}: {error}. Файл не будет перезаписан.",
-                    path.display()
-                )),
-            ),
-        };
+    pub fn new(session: Session) -> Self {
+        let first_computer = session.data().computers.first().map(|computer| computer.id);
 
-        let mut startup_error = None;
-
-        if load_error.is_none()
-            && data.normalize_layout().unwrap_or(false)
-            && let Err(error) = save_json(&path, &data)
-        {
-            startup_error = Some(format!("Не удалось сохранить {}: {error}", path.display()));
-        }
-
-        let last_good = data.clone();
-        let first_computer = data.computers.first().map(|computer| computer.id);
-
-        let mut manager = Self {
-            data,
-            last_good,
-            path,
-            load_error,
+        Self {
+            session,
             tab: Tab::default(),
             theme: ThemePreference::System,
             selected_student: None,
@@ -145,13 +118,7 @@ impl ClassroomManager {
             notes_limit: 50,
             student_search: String::new(),
             computer_search: String::new(),
-        };
-
-        if let Some(error) = startup_error {
-            manager.set_message(error, true);
         }
-
-        manager
     }
 
     fn set_message(&mut self, text: String, is_error: bool) {
@@ -175,40 +142,37 @@ impl ClassroomManager {
         }
     }
 
-    fn save(&mut self) {
-        if let Some(error) = &self.load_error.clone() {
-            self.set_message(format!("Изменения не сохранены: {error}"), true);
-            return;
-        }
-
-        if let Err(error) = commit_or_rollback(&mut self.data, &mut self.last_good) {
-            self.set_message(format!("Изменения отменены: {error}"), true);
-            return;
-        }
-
-        if let Err(error) = save_json(&self.path, &self.data) {
-            self.set_message(
-                format!("Не удалось сохранить {}: {error}", self.path.display()),
-                true,
-            );
-        }
-    }
-
     fn report(&mut self, result: Result<(), String>, success: &str) {
         match result {
-            Ok(()) => {
-                self.set_message(success.to_owned(), false);
-                self.save();
-            }
+            Ok(()) => self.set_message(success.to_owned(), false),
             Err(error) => self.set_message(error, true),
+        }
+
+        let data = self.session.data();
+
+        if self
+            .selected_student
+            .is_some_and(|id| data.student(id).is_none())
+        {
+            self.selected_student = None;
+        }
+
+        if self
+            .selected_computer
+            .is_some_and(|id| data.computer(id).is_none())
+        {
+            self.selected_computer = None;
         }
     }
 
     fn add_student(&mut self) -> Result<(), String> {
-        self.data.add_student(
-            self.new_student_name.clone(),
-            self.new_student_group.clone(),
-        )?;
+        self.session.change(|data| {
+            data.add_student(
+                self.new_student_name.clone(),
+                self.new_student_group.clone(),
+            )?;
+            Ok(())
+        })?;
 
         self.new_student_name.clear();
         self.new_student_group.clear();
@@ -217,11 +181,14 @@ impl ClassroomManager {
     }
 
     fn add_computer(&mut self) -> Result<(), String> {
-        self.data.add_computer(
-            self.new_computer_name.clone(),
-            self.new_computer_room.clone(),
-            self.new_computer_seats,
-        )?;
+        self.session.change(|data| {
+            data.add_computer(
+                self.new_computer_name.clone(),
+                self.new_computer_room.clone(),
+                self.new_computer_seats,
+            )?;
+            Ok(())
+        })?;
 
         self.new_computer_name.clear();
         self.new_computer_room.clear();
@@ -231,37 +198,38 @@ impl ClassroomManager {
     }
 
     fn add_user(&mut self) -> Result<(), String> {
-        self.data
-            .add_user(self.new_user_name.clone(), self.new_user_role)?;
+        self.session.change(|data| {
+            data.add_user(self.new_user_name.clone(), self.new_user_role)?;
+            Ok(())
+        })?;
         self.new_user_name.clear();
         Ok(())
     }
 
     fn add_note(&mut self, recipient: UserId) -> Result<(), String> {
-        self.data
-            .add_note(recipient, self.note_text.clone(), Timestamp::now())?;
+        self.session.change(|data| {
+            data.add_note(recipient, self.note_text.clone(), Timestamp::now())?;
+            Ok(())
+        })?;
         self.note_text.clear();
         Ok(())
     }
 
     fn assign_to(&mut self, computer_id: ComputerId) -> Result<(), String> {
-        self.data.assign(
-            self.selected_student.ok_or("Студент не выбран")?,
-            computer_id,
-            Timestamp::now(),
-        )
+        let student = self.selected_student.ok_or("Студент не выбран")?;
+        self.session
+            .change(|data| data.assign(student, computer_id, Timestamp::now()))
     }
 
     fn enqueue_selected(&mut self) -> Result<(), String> {
-        self.data
-            .enqueue(self.selected_student.ok_or("Студент не выбран")?)
+        let student = self.selected_student.ok_or("Студент не выбран")?;
+        self.session.change(|data| data.enqueue(student))
     }
 
     fn unassign_selected(&mut self) -> Result<(), String> {
-        self.data.unassign(
-            self.selected_student.ok_or("Студент не выбран")?,
-            Timestamp::now(),
-        )
+        let student = self.selected_student.ok_or("Студент не выбран")?;
+        self.session
+            .change(|data| data.unassign(student, Timestamp::now()))
     }
 
     fn unassign_from(
@@ -269,17 +237,17 @@ impl ClassroomManager {
         computer_id: ComputerId,
         student_id: StudentId,
     ) -> Result<(), String> {
-        self.data
-            .unassign_from(computer_id, student_id, Timestamp::now())
+        self.session
+            .change(|data| data.unassign_from(computer_id, student_id, Timestamp::now()))
     }
 
     fn dequeue_selected(&mut self) -> Result<(), String> {
-        self.data
-            .dequeue(self.selected_student.ok_or("Студент не выбран")?)
+        let student = self.selected_student.ok_or("Студент не выбран")?;
+        self.session.change(|data| data.dequeue(student))
     }
 
     fn start_computer_edit(&mut self, id: ComputerId) {
-        let Some(computer) = self.data.computer(id) else {
+        let Some(computer) = self.session.data().computer(id) else {
             return;
         };
 
@@ -296,15 +264,11 @@ impl ClassroomManager {
     }
 
     fn start_student_edit(&mut self, id: StudentId) {
-        let Some(student) = self.data.student(id) else {
+        let data = self.session.data();
+        let Some(student) = data.student(id) else {
             return;
         };
-        let Some(user) = self
-            .data
-            .users
-            .iter()
-            .find(|user| user.id == student.user_id)
-        else {
+        let Some(user) = data.users.iter().find(|user| user.id == student.user_id) else {
             return;
         };
 
@@ -356,14 +320,13 @@ impl ClassroomManager {
 
     fn draw_header(&mut self, ui: &mut egui::Ui) {
         let palette = palette(ui.ctx());
-        let active_computers = self
-            .data
+        let data = self.session.data();
+        let active_computers = data
             .computers
             .iter()
             .filter(|computer| !computer.is_archived())
             .count();
-        let active_students = self
-            .data
+        let active_students = data
             .students
             .iter()
             .filter(|student| !student.is_archived())
@@ -416,7 +379,7 @@ impl ClassroomManager {
                         ui.label(
                             RichText::new(format!(
                                 "{active_computers} ПК · {active_students} студентов · {} в очереди",
-                                self.data.queue.len()
+                                data.queue.len()
                             ))
                             .size(12.0)
                             .color(palette.secondary),
@@ -434,8 +397,8 @@ impl ClassroomManager {
 
     fn draw_status(&mut self, ui: &mut egui::Ui) {
         let palette = palette(ui.ctx());
-        let file_name = self
-            .path
+        let location = self.session.location();
+        let file_name = Path::new(&location)
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or("classroom.json");
@@ -459,7 +422,7 @@ impl ClassroomManager {
                             palette.green
                         };
                         widgets::status_line(ui, color, message);
-                    } else if let Some(error) = &self.load_error {
+                    } else if let Some(error) = self.session.read_only() {
                         widgets::status_line(ui, palette.red, error);
                     } else {
                         widgets::status_line(ui, palette.green, "Готово");
@@ -727,20 +690,22 @@ impl ClassroomManager {
         }
 
         if action.save {
-            let result = self.data.update_student(
-                edit.id,
-                edit.name.clone(),
-                edit.group.clone(),
-                Some(StudentDetails {
-                    email: edit.email.clone(),
-                    phone: edit.phone.clone(),
-                    task_title: edit.task_title.clone(),
-                    task_status: edit.task_status,
-                    task_deadline: edit.task_deadline.clone(),
-                    task_url: edit.task_url.clone(),
-                    repositories: edit.repositories.clone(),
-                }),
-            );
+            let result = self.session.change(|data| {
+                data.update_student(
+                    edit.id,
+                    edit.name.clone(),
+                    edit.group.clone(),
+                    Some(StudentDetails {
+                        email: edit.email.clone(),
+                        phone: edit.phone.clone(),
+                        task_title: edit.task_title.clone(),
+                        task_status: edit.task_status,
+                        task_deadline: edit.task_deadline.clone(),
+                        task_url: edit.task_url.clone(),
+                        repositories: edit.repositories.clone(),
+                    }),
+                )
+            });
 
             if result.is_err() {
                 self.student_edit = Some(edit);
@@ -787,18 +752,20 @@ impl ClassroomManager {
         }
 
         if action.save {
-            let result = self.data.update_computer(
-                edit.id,
-                edit.name.clone(),
-                edit.room.clone(),
-                edit.seats,
-                ComputerDetails {
-                    description: edit.description.clone(),
-                    inventory_code: edit.inventory_code.clone(),
-                    mac: edit.mac.clone(),
-                    ip: edit.ip.clone(),
-                },
-            );
+            let result = self.session.change(|data| {
+                data.update_computer(
+                    edit.id,
+                    edit.name.clone(),
+                    edit.room.clone(),
+                    edit.seats,
+                    ComputerDetails {
+                        description: edit.description.clone(),
+                        inventory_code: edit.inventory_code.clone(),
+                        mac: edit.mac.clone(),
+                        ip: edit.ip.clone(),
+                    },
+                )
+            });
 
             if result.is_err() {
                 self.computer_edit = Some(edit);
@@ -828,8 +795,8 @@ impl ClassroomManager {
 
         if action.save {
             let result = self
-                .data
-                .edit_note(edit.id, edit.message.clone(), Timestamp::now());
+                .session
+                .change(|data| data.edit_note(edit.id, edit.message.clone(), Timestamp::now()));
 
             if result.is_err() {
                 self.note_edit = Some(edit);
@@ -845,7 +812,8 @@ impl ClassroomManager {
         let (title, name) = match target {
             DeleteTarget::Student(id) => {
                 let name = self
-                    .data
+                    .session
+                    .data()
                     .student_names()
                     .get(&id)
                     .copied()
@@ -855,7 +823,8 @@ impl ClassroomManager {
             }
             DeleteTarget::Computer(id) => {
                 let name = self
-                    .data
+                    .session
+                    .data()
                     .computer(id)
                     .map(|computer| computer.name.clone())
                     .unwrap_or_else(|| "компьютер".to_owned());
@@ -883,10 +852,10 @@ impl ClassroomManager {
         }
 
         if action.save {
-            let result = match target {
-                DeleteTarget::Student(id) => self.data.delete_student(id),
-                DeleteTarget::Computer(id) => self.data.delete_computer(id),
-            };
+            let result = self.session.change(|data| match target {
+                DeleteTarget::Student(id) => data.delete_student(id),
+                DeleteTarget::Computer(id) => data.delete_computer(id),
+            });
             self.report(result, "Удалено");
             self.delete_target = None;
         }
@@ -930,73 +899,11 @@ impl eframe::App for ClassroomManager {
     }
 }
 
-fn commit_or_rollback(data: &mut AppData, last_good: &mut AppData) -> Result<(), String> {
-    match data.validate() {
-        Ok(_) => {
-            *last_good = data.clone();
-            Ok(())
-        }
-        Err(error) => {
-            *data = last_good.clone();
-            Err(error)
-        }
-    }
-}
-
 fn role_label(role: Role) -> &'static str {
     match role {
         Role::Admin => "Администратор",
         Role::Supervisor => "Руководитель",
         Role::Mentor => "Ментор",
         Role::Student => "Студент",
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::models::student::Student;
-    use crate::models::user::User;
-
-    fn valid_data() -> AppData {
-        let mut data = AppData::default();
-
-        data.users
-            .push(User::new(UserId::new(1), "Иван Иванов".into(), Role::Mentor).unwrap());
-
-        data.students.push(
-            Student::new(StudentId::new(10), UserId::new(1), "ИС-21".into(), vec![]).unwrap(),
-        );
-
-        data
-    }
-
-    #[test]
-    fn valid_data_updates_last_good() {
-        let mut data = valid_data();
-        let mut last_good = AppData::default();
-
-        commit_or_rollback(&mut data, &mut last_good).unwrap();
-
-        assert_eq!(last_good.users.len(), 1);
-        assert_eq!(last_good.students.len(), 1);
-        assert_eq!(last_good.students[0].id, StudentId::new(10));
-    }
-
-    #[test]
-    fn invalid_data_is_rolled_back() {
-        let mut last_good = valid_data();
-        let mut data = valid_data();
-
-        data.students.push(
-            Student::new(StudentId::new(10), UserId::new(1), "ИС-21".into(), vec![]).unwrap(),
-        );
-
-        let result = commit_or_rollback(&mut data, &mut last_good);
-
-        assert!(result.is_err());
-        assert_eq!(data.students.len(), last_good.students.len());
-        assert_eq!(data.students[0].id, last_good.students[0].id);
-        assert_eq!(data.users.len(), last_good.users.len());
     }
 }

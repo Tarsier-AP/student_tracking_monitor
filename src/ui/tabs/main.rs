@@ -64,26 +64,25 @@ struct MapView<'a> {
 
 impl<'a> MapView<'a> {
     fn build(manager: &'a ClassroomManager) -> Self {
-        let computers: HashMap<ComputerId, &Computer> = manager
-            .data
+        let data = manager.session.data();
+        let computers: HashMap<ComputerId, &Computer> = data
             .computers
             .iter()
             .map(|computer| (computer.id, computer))
             .collect();
 
-        let students: HashMap<StudentId, &Student> = manager
-            .data
+        let students: HashMap<StudentId, &Student> = data
             .students
             .iter()
             .map(|student| (student.id, student))
             .collect();
 
-        let names = manager.data.student_names();
+        let names = data.student_names();
         let mut cells = HashMap::new();
         let mut columns = 1;
         let mut rows = 1;
 
-        for position in &manager.data.room_layout.positions {
+        for position in &data.room_layout.positions {
             let Some(computer) = computers.get(&position.computer_id).copied() else {
                 continue;
             };
@@ -198,7 +197,8 @@ impl ClassroomManager {
     fn draw_map_column(&mut self, ui: &mut egui::Ui) {
         let palette = palette(ui.ctx());
         let active = self
-            .data
+            .session
+            .data()
             .computers
             .iter()
             .filter(|computer| !computer.is_archived())
@@ -233,9 +233,8 @@ impl ClassroomManager {
 
         if let Some((computer_id, grid_x, grid_y)) = moved {
             let result = self
-                .data
-                .room_layout
-                .move_position(computer_id, grid_x, grid_y);
+                .session
+                .change(|data| data.room_layout.move_position(computer_id, grid_x, grid_y));
             self.report(result, "Компьютер перемещён");
         }
 
@@ -251,38 +250,40 @@ impl ClassroomManager {
         let mut offline = 0;
         let mut maintenance = 0;
 
-        for computer in self
-            .data
-            .computers
-            .iter()
-            .filter(|computer| !computer.is_archived())
-        {
-            total_seats += computer.max_student();
-            occupied += computer.students().len();
+        let (queue_len, preview) = {
+            let data = self.session.data();
 
-            match computer.availability() {
-                ComputerAvailability::Offline => offline += 1,
-                ComputerAvailability::Maintenance => maintenance += 1,
-                ComputerAvailability::Online => {}
+            for computer in data
+                .computers
+                .iter()
+                .filter(|computer| !computer.is_archived())
+            {
+                total_seats += computer.max_student();
+                occupied += computer.students().len();
+
+                match computer.availability() {
+                    ComputerAvailability::Offline => offline += 1,
+                    ComputerAvailability::Maintenance => maintenance += 1,
+                    ComputerAvailability::Online => {}
+                }
             }
-        }
 
-        let queue_len = self.data.queue.len();
-        let preview = {
-            let names = self.data.student_names();
-            let names: Vec<&str> = self
-                .data
+            let queue_len = data.queue.len();
+            let names = data.student_names();
+            let names: Vec<&str> = data
                 .queue
                 .iter()
                 .take(3)
                 .map(|id| names.get(id).copied().unwrap_or("—"))
                 .collect();
 
-            if names.is_empty() {
+            let preview = if names.is_empty() {
                 "никого".to_owned()
             } else {
                 names.join(", ")
-            }
+            };
+
+            (queue_len, preview)
         };
 
         ui.label(RichText::new("Сводка").size(13.0).color(palette.muted));
@@ -352,7 +353,8 @@ impl ClassroomManager {
         };
 
         let exists = self
-            .data
+            .session
+            .data()
             .computer(computer_id)
             .is_some_and(|computer| !computer.is_archived());
 
@@ -362,7 +364,7 @@ impl ClassroomManager {
         }
 
         let view = {
-            let Some(computer) = self.data.computer(computer_id) else {
+            let Some(computer) = self.session.data().computer(computer_id) else {
                 return;
             };
 
@@ -454,7 +456,9 @@ impl ClassroomManager {
                 };
 
                 if widgets::small_button(ui, toggle, ButtonKind::Secondary, true).clicked() {
-                    let result = self.data.toggle_computer(computer_id, Timestamp::now());
+                    let result = self
+                        .session
+                        .change(|data| data.toggle_computer(computer_id, Timestamp::now()));
                     self.report(result, "Состояние компьютера изменено");
                 }
 

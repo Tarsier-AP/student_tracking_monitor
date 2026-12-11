@@ -32,12 +32,13 @@ impl ClassroomManager {
     pub(crate) fn draw_students(&mut self, ui: &mut egui::Ui) {
         let palette = palette(ui.ctx());
         let active = self
-            .data
+            .session
+            .data()
             .students
             .iter()
             .filter(|student| !student.is_archived())
             .count();
-        let archived = self.data.students.len() - active;
+        let archived = self.session.data().students.len() - active;
 
         ui.horizontal(|ui| {
             ui.label(RichText::new("Студенты").size(18.0).color(palette.text));
@@ -79,9 +80,10 @@ impl ClassroomManager {
                 .desired_width(f32::INFINITY),
         );
 
-        let names = self.data.student_names();
+        let names = self.session.data().student_names();
         let items: Vec<(StudentId, String, String, egui::Color32)> = self
-            .data
+            .session
+            .data()
             .students
             .iter()
             .filter(|student| {
@@ -193,21 +195,21 @@ impl ClassroomManager {
 
         ui.add_space(12.0);
         ui.horizontal_wrapped(|ui| {
-            if self.data.can_enqueue(student_id)
+            if self.session.data().can_enqueue(student_id)
                 && widgets::small_button(ui, "В очередь", ButtonKind::Secondary, true).clicked()
             {
                 let result = self.enqueue_selected();
                 self.report(result, "Студент поставлен в очередь");
             }
 
-            if self.data.can_unassign(student_id)
+            if self.session.data().can_unassign(student_id)
                 && widgets::small_button(ui, "Освободить", ButtonKind::Secondary, true).clicked()
             {
                 let result = self.unassign_selected();
                 self.report(result, "Студент освобождён и поставлен в очередь");
             }
 
-            if self.data.can_dequeue(student_id)
+            if self.session.data().can_dequeue(student_id)
                 && widgets::small_button(ui, "Убрать из очереди", ButtonKind::Quiet, true).clicked()
             {
                 let result = self.dequeue_selected();
@@ -225,11 +227,13 @@ impl ClassroomManager {
                 "В архив"
             };
             if widgets::small_button(ui, archive_label, ButtonKind::Quiet, true).clicked() {
-                let result = if view.archived {
-                    self.data.restore_student(student_id)
-                } else {
-                    self.data.archive_student(student_id)
-                };
+                let result = self.session.change(|data| {
+                    if view.archived {
+                        data.restore_student(student_id)
+                    } else {
+                        data.archive_student(student_id)
+                    }
+                });
                 let message = if view.archived {
                     "Студент восстановлен"
                 } else {
@@ -313,12 +317,9 @@ impl ClassroomManager {
     }
 
     fn student_view(&self, student_id: StudentId) -> Option<StudentView> {
-        let student = self.data.student(student_id)?;
-        let user = self
-            .data
-            .users
-            .iter()
-            .find(|user| user.id == student.user_id)?;
+        let data = self.session.data();
+        let student = data.student(student_id)?;
+        let user = data.users.iter().find(|user| user.id == student.user_id)?;
         let task = student.task.as_ref();
 
         Some(StudentView {
@@ -366,14 +367,15 @@ impl ClassroomManager {
         widgets::section_title(ui, "Заметки");
 
         let authors: Vec<(UserId, String)> = self
-            .data
+            .session
+            .data()
             .users
             .iter()
             .filter(|user| !user.is_archived && user.role != Role::Student)
             .map(|user| (user.id, user.full_name.clone()))
             .collect();
 
-        let current = self.data.current_user;
+        let current = self.session.data().current_user;
         let selected_name = current
             .and_then(|id| authors.iter().find(|(author, _)| *author == id))
             .map(|(_, name)| name.as_str())
@@ -396,7 +398,7 @@ impl ClassroomManager {
         if selected != current
             && let Some(id) = selected
         {
-            let result = self.data.set_current_user(id);
+            let result = self.session.change(|data| data.set_current_user(id));
             self.report(result, "Автор заметок выбран");
         }
 
@@ -413,13 +415,17 @@ impl ClassroomManager {
         }
 
         let names: HashMap<UserId, &str> = self
-            .data
+            .session
+            .data()
             .users
             .iter()
             .map(|user| (user.id, user.full_name.as_str()))
             .collect();
 
-        let notes = self.data.recent_notes(recipient, self.notes_limit + 1);
+        let notes = self
+            .session
+            .data()
+            .recent_notes(recipient, self.notes_limit + 1);
         let has_more = notes.len() > self.notes_limit;
         let mut edit = None;
 
@@ -442,7 +448,7 @@ impl ClassroomManager {
                     .color(palette.muted),
                 );
 
-                if self.data.can_edit_note(note) {
+                if self.session.data().can_edit_note(note) {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if widgets::small_button(ui, "Изменить", ButtonKind::Quiet, true).clicked()
                         {
@@ -473,7 +479,7 @@ impl ClassroomManager {
 
         let can_add = authors
             .iter()
-            .any(|(id, _)| Some(*id) == self.data.current_user)
+            .any(|(id, _)| Some(*id) == self.session.data().current_user)
             && !self.note_text.trim().is_empty();
 
         if widgets::small_button(ui, "Добавить заметку", ButtonKind::Primary, can_add).clicked()
