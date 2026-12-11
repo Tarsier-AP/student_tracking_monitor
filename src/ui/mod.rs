@@ -51,6 +51,7 @@ struct NoteEdit {
 enum DeleteTarget {
     Student(StudentId),
     Computer(ComputerId),
+    OfflineComputer(ComputerId),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -424,6 +425,8 @@ impl ClassroomManager {
                         widgets::status_line(ui, color, message);
                     } else if let Some(error) = self.session.read_only() {
                         widgets::status_line(ui, palette.red, error);
+                    } else if self.session.is_dirty() {
+                        widgets::status_line(ui, palette.amber, "Изменения не сохранены на диск");
                     } else {
                         widgets::status_line(ui, palette.green, "Готово");
                     }
@@ -446,8 +449,60 @@ impl ClassroomManager {
         );
     }
 
+    fn draw_banner(&mut self, ui: &mut egui::Ui) {
+        let palette = palette(ui.ctx());
+        let read_only = self.session.read_only().map(str::to_owned);
+
+        let (color, text) = if let Some(reason) = read_only {
+            (palette.red, format!("Режим только чтения: {reason}"))
+        } else if self.session.is_dirty() {
+            (
+                palette.amber,
+                String::from("Изменения не сохранены на диск"),
+            )
+        } else {
+            return;
+        };
+
+        let response = egui::Panel::top("state_banner")
+            .show_separator_line(false)
+            .frame(
+                egui::Frame::NONE
+                    .fill(widgets::blend(palette.card, color, 0.12))
+                    .inner_margin(Margin {
+                        left: 20,
+                        right: 20,
+                        top: 8,
+                        bottom: 8,
+                    }),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    widgets::status_line(ui, color, &text);
+
+                    if self.session.is_dirty() {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if widgets::small_button(ui, "Повторить", ButtonKind::Secondary, true)
+                                .clicked()
+                            {
+                                let result = self.session.flush();
+                                self.report(result, "Изменения сохранены");
+                            }
+                        });
+                    }
+                });
+            });
+
+        ui.painter().hline(
+            response.response.rect.x_range(),
+            response.response.rect.bottom() - 0.5,
+            Stroke::new(1.0, palette.hairline),
+        );
+    }
+
     fn draw_body(&mut self, ui: &mut egui::Ui) {
         let palette = palette(ui.ctx());
+        self.draw_banner(ui);
 
         match self.tab {
             Tab::Main => {
@@ -809,7 +864,7 @@ impl ClassroomManager {
     }
 
     fn delete_modal(&mut self, ctx: &egui::Context, target: DeleteTarget) {
-        let (title, name) = match target {
+        let (title, message, save_label, save_kind) = match target {
             DeleteTarget::Student(id) => {
                 let name = self
                     .session
@@ -819,7 +874,8 @@ impl ClassroomManager {
                     .copied()
                     .unwrap_or("студента")
                     .to_owned();
-                ("Удалить студента", name)
+                let message = format!("{name} будет удалён без возможности восстановления.");
+                ("Удалить студента", message, "Удалить", ButtonKind::Danger)
             }
             DeleteTarget::Computer(id) => {
                 let name = self
@@ -828,7 +884,22 @@ impl ClassroomManager {
                     .computer(id)
                     .map(|computer| computer.name.clone())
                     .unwrap_or_else(|| "компьютер".to_owned());
-                ("Удалить компьютер", name)
+                let message = format!("{name} будет удалён без возможности восстановления.");
+                ("Удалить компьютер", message, "Удалить", ButtonKind::Danger)
+            }
+            DeleteTarget::OfflineComputer(id) => {
+                let seated = self
+                    .session
+                    .data()
+                    .computer(id)
+                    .map_or(0, |computer| computer.students().len());
+                let message = format!("{seated} студентов вернутся в очередь");
+                (
+                    "Выключить компьютер",
+                    message,
+                    "Выключить",
+                    ButtonKind::Secondary,
+                )
             }
         };
 
@@ -836,14 +907,8 @@ impl ClassroomManager {
         let (action, should_close) = widgets::modal(ctx, "delete_confirm", 400.0, |ui| {
             widgets::modal_title(ui, title);
             ui.add_space(10.0);
-            ui.label(
-                RichText::new(format!(
-                    "{name} будет удалён без возможности восстановления."
-                ))
-                .size(13.0)
-                .color(palette.secondary),
-            );
-            widgets::form_footer(ui, "Удалить", ButtonKind::Danger, true)
+            ui.label(RichText::new(message).size(13.0).color(palette.secondary));
+            widgets::form_footer(ui, save_label, save_kind, true)
         });
 
         if action.cancel || should_close {
@@ -855,8 +920,13 @@ impl ClassroomManager {
             let result = self.session.change(|data| match target {
                 DeleteTarget::Student(id) => data.delete_student(id),
                 DeleteTarget::Computer(id) => data.delete_computer(id),
+                DeleteTarget::OfflineComputer(id) => data.toggle_computer(id, Timestamp::now()),
             });
-            self.report(result, "Удалено");
+            let success = match target {
+                DeleteTarget::OfflineComputer(_) => "Состояние компьютера изменено",
+                DeleteTarget::Student(_) | DeleteTarget::Computer(_) => "Удалено",
+            };
+            self.report(result, success);
             self.delete_target = None;
         }
     }
@@ -896,6 +966,10 @@ impl eframe::App for ClassroomManager {
         let ctx = ui.ctx().clone();
         self.draw_modals(&ctx);
         self.expire_message(&ctx);
+    }
+
+    fn on_exit(&mut self) {
+        let _ = self.session.flush();
     }
 }
 

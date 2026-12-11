@@ -456,10 +456,15 @@ impl ClassroomManager {
                 };
 
                 if widgets::small_button(ui, toggle, ButtonKind::Secondary, true).clicked() {
-                    let result = self
-                        .session
-                        .change(|data| data.toggle_computer(computer_id, Timestamp::now()));
-                    self.report(result, "Состояние компьютера изменено");
+                    if view.availability == ComputerAvailability::Online && view.occupied > 0 {
+                        self.delete_target =
+                            Some(crate::ui::DeleteTarget::OfflineComputer(computer_id));
+                    } else {
+                        let result = self
+                            .session
+                            .change(|data| data.toggle_computer(computer_id, Timestamp::now()));
+                        self.report(result, "Состояние компьютера изменено");
+                    }
                 }
 
                 if widgets::small_button(ui, "Изменить", ButtonKind::Quiet, true).clicked()
