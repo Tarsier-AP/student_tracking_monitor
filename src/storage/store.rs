@@ -1,6 +1,3 @@
-// The UI refactor wires these in after T1; the module is unused until then.
-#![allow(dead_code)]
-
 use std::path::PathBuf;
 
 use crate::storage::data::AppData;
