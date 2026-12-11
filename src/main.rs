@@ -7,15 +7,13 @@ mod models;
 mod storage;
 mod ui;
 
+const DEFAULT_DATA_DIR: &str = "classroom_data";
+
 fn main() -> eframe::Result {
-    let path = std::env::args()
-        .nth(1)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::current_dir()
-                .unwrap_or_default()
-                .join("classroom.json")
-        });
+    let store = match std::env::args().nth(1).map(PathBuf::from) {
+        Some(dir) => storage::dir_store::JsonDirStore::new(dir),
+        None => storage::dir_store::JsonDirStore::open(DEFAULT_DATA_DIR),
+    };
 
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
@@ -25,7 +23,6 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
 
-    let store = storage::store::JsonFileStore::new(path);
     let session = storage::session::Session::open(Box::new(store));
 
     eframe::run_native(

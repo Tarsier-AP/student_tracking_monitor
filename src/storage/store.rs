@@ -7,6 +7,10 @@ pub trait ClassroomStore {
     fn load(&self) -> Result<AppData, String>;
     fn save(&self, data: &AppData) -> Result<(), String>;
     fn location(&self) -> String;
+
+    fn take_notice(&self) -> Option<String> {
+        None
+    }
 }
 
 pub struct JsonFileStore {

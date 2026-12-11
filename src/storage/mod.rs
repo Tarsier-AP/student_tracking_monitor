@@ -1,4 +1,5 @@
 pub mod data;
+pub mod dir_store;
 pub mod json;
 pub mod session;
 pub mod store;

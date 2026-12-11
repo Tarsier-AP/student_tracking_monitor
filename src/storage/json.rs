@@ -20,6 +20,10 @@ fn sibling_path(path: &Path, suffix: &str) -> PathBuf {
 
 pub fn save_json<T: Serialize>(path: &Path, data: &T) -> Result<(), Box<dyn std::error::Error>> {
     let json = serde_json::to_vec_pretty(data)?;
+    write_bytes_atomic(path, &json)
+}
+
+pub fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
     let temp_path = sibling_path(path, "tmp");
 
     let result = (|| {
@@ -28,7 +32,7 @@ pub fn save_json<T: Serialize>(path: &Path, data: &T) -> Result<(), Box<dyn std:
             .create_new(true)
             .open(&temp_path)?;
 
-        file.write_all(&json)?;
+        file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
 

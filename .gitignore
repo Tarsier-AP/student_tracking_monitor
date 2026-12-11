@@ -2,4 +2,5 @@
 /vendor
 .agents
 skills-lock.json
-classroom.json
+classroom_data/
+classroom.json*

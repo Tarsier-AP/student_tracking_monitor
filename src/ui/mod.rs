@@ -92,6 +92,7 @@ pub struct ClassroomManager {
 impl ClassroomManager {
     pub fn new(session: Session) -> Self {
         let first_computer = session.data().computers.first().map(|computer| computer.id);
+        let notice = session.take_notice();
 
         Self {
             session,
@@ -99,7 +100,7 @@ impl ClassroomManager {
             theme: ThemePreference::System,
             selected_student: None,
             selected_computer: first_computer,
-            message: None,
+            message: notice,
             message_is_error: false,
             message_at: None,
             show_archived: false,

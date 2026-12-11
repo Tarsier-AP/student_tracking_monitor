@@ -92,6 +92,10 @@ impl Session {
     pub fn read_only(&self) -> Option<&str> {
         self.read_only.as_deref()
     }
+
+    pub fn take_notice(&self) -> Option<String> {
+        self.store.take_notice()
+    }
 }
 
 #[cfg(test)]
@@ -103,9 +107,8 @@ mod tests {
     fn valid_data() -> AppData {
         let mut data = AppData::default();
 
-        data.users.push(
-            User::new(UserId::new(1), "Иван Иванов".into(), Role::Mentor).unwrap(),
-        );
+        data.users
+            .push(User::new(UserId::new(1), "Иван Иванов".into(), Role::Mentor).unwrap());
 
         data.students.push(
             Student::new(
