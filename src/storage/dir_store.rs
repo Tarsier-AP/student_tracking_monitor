@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::models::{Computer, Note, RoomLayout, Student, StudentId, User, UserId};
 use crate::storage::data::AppData;
 use crate::storage::json::write_bytes_atomic;
-use crate::storage::store::ClassroomStore;
+use crate::storage::store::{ClassroomStore, JsonFileStore};
 
 const PEOPLE_FILE: &str = "people.json";
 const LAB_FILE: &str = "lab.json";
@@ -171,7 +171,7 @@ impl JsonDirStore {
     }
 
     fn migrate_from(&self, legacy: &Path) -> Result<PathBuf, String> {
-        let data = JsonDirStore::new(legacy)
+        let data = JsonFileStore::new(legacy)
             .load()
             .and_then(AppData::finish_load)?;
 
