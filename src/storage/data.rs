@@ -71,10 +71,14 @@ impl AppData {
     // MARK: Loading
 
     pub fn load(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
-        let mut data: Self = load_json_or_default(path)?;
-        data.normalize_note_counter();
-        data.validate()?;
-        Ok(data)
+        let data: Self = load_json_or_default(path)?;
+        Ok(data.finish_load()?)
+    }
+
+    pub fn finish_load(mut self) -> Result<Self, String> {
+        self.normalize_note_counter();
+        self.validate()?;
+        Ok(self)
     }
 
     // MARK: ID-counters
