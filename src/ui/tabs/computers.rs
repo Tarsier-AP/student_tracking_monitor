@@ -21,14 +21,6 @@ struct ComputerView {
     archived: bool,
 }
 
-fn availability_label(availability: ComputerAvailability) -> &'static str {
-    match availability {
-        ComputerAvailability::Online => "в сети",
-        ComputerAvailability::Offline => "выключен",
-        ComputerAvailability::Maintenance => "обслуживание",
-    }
-}
-
 impl ClassroomManager {
     pub(crate) fn draw_computers(&mut self, ui: &mut eframe::egui::Ui) {
         let palette = palette(ui.ctx());
@@ -102,7 +94,7 @@ impl ClassroomManager {
                         computer.room,
                         occupied,
                         max,
-                        availability_label(computer.availability())
+                        computer.availability().label()
                     )
                 } else {
                     format!(
@@ -110,7 +102,7 @@ impl ClassroomManager {
                         computer.room,
                         occupied,
                         max,
-                        availability_label(computer.availability())
+                        computer.availability().label()
                     )
                 };
 
@@ -198,7 +190,7 @@ impl ClassroomManager {
         widgets::status_line(
             ui,
             widgets::computer_led(palette, view.availability, view.occupied, view.max),
-            availability_label(view.availability),
+            view.availability.label(),
         );
         ui.label(
             RichText::new(format!("Занято {} из {}", view.occupied, view.max))

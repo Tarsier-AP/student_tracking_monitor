@@ -14,12 +14,11 @@ pub enum ComputerAvailability {
 }
 
 impl ComputerAvailability {
-    #[allow(dead_code)]
-    pub fn suffix(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Online => "",
-            Self::Offline => " · выключен",
-            Self::Maintenance => " · обслуживание",
+            Self::Online => "в сети",
+            Self::Offline => "выключен",
+            Self::Maintenance => "обслуживание",
         }
     }
 }
@@ -960,4 +959,14 @@ mod tests {
             VecDeque::from([StudentId::new(1), StudentId::new(2), StudentId::new(9)])
         );
     }
+    
+    #[test]
+fn computer_availability_labels_are_correct() {
+    assert_eq!(ComputerAvailability::Online.label(), "в сети");
+    assert_eq!(ComputerAvailability::Offline.label(), "выключен");
+    assert_eq!(
+        ComputerAvailability::Maintenance.label(),
+        "обслуживание"
+    );
+}
 }

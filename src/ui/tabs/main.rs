@@ -48,8 +48,8 @@ impl ComputerState {
             Self::Free => "свободен",
             Self::Partial => "есть места",
             Self::Full => "занят",
-            Self::Offline => "выключен",
-            Self::Maintenance => "обслуживание",
+            Self::Offline => ComputerAvailability::Offline.label(),
+            Self::Maintenance => ComputerAvailability::Maintenance.label(),
         }
     }
 }
@@ -409,7 +409,7 @@ impl ClassroomManager {
                 RichText::new(format!(
                     "{} · {}",
                     view.room,
-                    availability_label(view.availability)
+                    view.availability.label()
                 ))
                 .size(12.0)
                 .color(palette.muted),
@@ -475,14 +475,6 @@ impl ClassroomManager {
 
             self.draw_computer_seating(ui, computer_id);
         });
-    }
-}
-
-fn availability_label(availability: ComputerAvailability) -> &'static str {
-    match availability {
-        ComputerAvailability::Online => "в сети",
-        ComputerAvailability::Offline => "выключен",
-        ComputerAvailability::Maintenance => "обслуживание",
     }
 }
 
