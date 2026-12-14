@@ -91,7 +91,12 @@ pub struct ClassroomManager {
 
 impl ClassroomManager {
     pub fn new(session: Session) -> Self {
-        let first_computer = session.data().computers.first().map(|computer| computer.id);
+        let first_computer = session
+            .data()
+            .lab
+            .computers
+            .first()
+            .map(|computer| computer.id);
         let notice = session.take_notice();
 
         Self {
@@ -329,6 +334,7 @@ impl ClassroomManager {
         let palette = palette(ui.ctx());
         let data = self.session.data();
         let active_computers = data
+            .lab
             .computers
             .iter()
             .filter(|computer| !computer.is_archived())

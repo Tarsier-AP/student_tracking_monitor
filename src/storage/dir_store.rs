@@ -78,8 +78,8 @@ fn split(data: &AppData) -> Parts {
             students: data.roster.students.clone(),
         },
         lab: LabFile {
-            computers: data.computers.clone(),
-            room_layout: data.room_layout.clone(),
+            computers: data.lab.computers.clone(),
+            room_layout: data.lab.room_layout.clone(),
         },
         notes: NotesFile {
             notes: data.notebook.clone(),
@@ -90,7 +90,7 @@ fn split(data: &AppData) -> Parts {
             current_user: data.current_user,
             next_user_id: data.roster.next_user_id,
             next_student_id: data.roster.next_student_id,
-            next_computer_id: data.next_computer_id,
+            next_computer_id: data.lab.next_computer_id,
         },
     }
 }
@@ -104,12 +104,14 @@ fn join(parts: Parts) -> AppData {
             next_user_id: parts.state.next_user_id,
             next_student_id: parts.state.next_student_id,
         },
-        computers: parts.lab.computers,
+        lab: crate::storage::lab::Lab {
+            computers: parts.lab.computers,
+            room_layout: parts.lab.room_layout,
+            next_computer_id: parts.state.next_computer_id,
+        },
         current_user: parts.state.current_user,
         notebook: parts.notes.notes,
         queue: parts.state.queue,
-        room_layout: parts.lab.room_layout,
-        next_computer_id: parts.state.next_computer_id,
     }
 }
 
@@ -488,10 +490,10 @@ mod tests {
 
         assert!(loaded.roster.users.is_empty());
         assert!(loaded.roster.students.is_empty());
-        assert!(loaded.computers.is_empty());
+        assert!(loaded.lab.computers.is_empty());
         assert!(loaded.notebook.is_empty());
         assert!(loaded.queue.is_empty());
-        assert!(loaded.room_layout.positions.is_empty());
+        assert!(loaded.lab.room_layout.positions.is_empty());
         assert_eq!(loaded.schema_version, 1);
     }
 

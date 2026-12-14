@@ -35,11 +35,12 @@ impl ClassroomManager {
         let active = self
             .session
             .data()
+            .lab
             .computers
             .iter()
             .filter(|computer| !computer.is_archived())
             .count();
-        let archived = self.session.data().computers.len() - active;
+        let archived = self.session.data().lab.computers.len() - active;
 
         ui.horizontal(|ui| {
             ui.label(RichText::new("Компьютеры").size(18.0).color(palette.text));
@@ -84,6 +85,7 @@ impl ClassroomManager {
         let items: Vec<(ComputerId, String, String, eframe::egui::Color32, String)> = self
             .session
             .data()
+            .lab
             .computers
             .iter()
             .filter(|computer| {

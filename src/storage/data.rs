@@ -4,13 +4,14 @@ use serde::{Deserialize, Serialize};
 
 use jiff::Timestamp;
 
-use crate::logic::{assignment, layout};
+use crate::logic::assignment;
 use crate::models::note::MessageId;
 use crate::models::{
-    Computer, ComputerAvailability, ComputerDetails, ComputerId, ComputerPosition, Note, NoteBook,
-    PresenceStatus, Role, RoomLayout, Student, StudentDetails, StudentId, UserId, WaitingQueue,
+    Computer, ComputerDetails, ComputerId, Note, NoteBook, PresenceStatus, Role, Student,
+    StudentDetails, StudentId, UserId, WaitingQueue,
 };
 
+use super::lab::Lab;
 use super::roster::Roster;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -20,13 +21,12 @@ pub struct AppData {
     pub schema_version: u32,
     #[serde(flatten)]
     pub roster: Roster,
-    pub computers: Vec<Computer>,
+    #[serde(flatten)]
+    pub lab: Lab,
     pub current_user: Option<UserId>,
     #[serde(rename = "notes")]
     pub notebook: NoteBook,
     pub queue: WaitingQueue,
-    pub room_layout: RoomLayout,
-    pub next_computer_id: u64,
 }
 
 fn default_schema_version() -> u32 {
@@ -38,12 +38,10 @@ impl Default for AppData {
         Self {
             schema_version: 1,
             roster: Roster::default(),
-            computers: Vec::new(),
+            lab: Lab::default(),
             current_user: None,
             notebook: NoteBook::default(),
             queue: WaitingQueue::default(),
-            room_layout: RoomLayout::default(),
-            next_computer_id: 0,
         }
     }
 }
@@ -70,43 +68,16 @@ impl AppData {
         self.roster.new_student_id()
     }
 
+    // Оставлен в публичном API `AppData`; счётчик ведёт `Lab`.
+    #[allow(dead_code)]
     pub fn new_computer_id(&mut self) -> ComputerId {
-        self.next_computer_id = self.next_computer_id.max(
-            self.computers
-                .iter()
-                .map(|computer| computer.id.0)
-                .max()
-                .unwrap_or(0),
-        ) + 1;
-        ComputerId(self.next_computer_id)
+        self.lab.new_computer_id()
     }
 
     // MARK: Layout
 
     pub fn normalize_layout(&mut self) -> Result<bool, String> {
-        let placed: HashSet<ComputerId> = self
-            .room_layout
-            .positions
-            .iter()
-            .map(|position| position.computer_id)
-            .collect();
-
-        let mut cursor = layout::FreeCellCursor::new(&self.room_layout);
-        let mut missing = Vec::new();
-
-        for computer in &self.computers {
-            if placed.contains(&computer.id) {
-                continue;
-            }
-
-            let (grid_x, grid_y) = cursor.next_free();
-            missing.push(ComputerPosition::new(computer.id, grid_x, grid_y));
-        }
-
-        let changed = !missing.is_empty();
-        self.room_layout.add_positions(missing)?;
-
-        Ok(changed)
+        self.lab.normalize_layout()
     }
 
     // MARK: Validation
@@ -187,14 +158,18 @@ impl AppData {
             }
         }
 
-        let computer_ids: HashSet<ComputerId> =
-            self.computers.iter().map(|computer| computer.id).collect();
+        let computer_ids: HashSet<ComputerId> = self
+            .lab
+            .computers
+            .iter()
+            .map(|computer| computer.id)
+            .collect();
 
-        if computer_ids.len() != self.computers.len() {
+        if computer_ids.len() != self.lab.computers.len() {
             return Err(String::from("Компьютеры с одинаковым id"));
         }
 
-        for pair in self.computers.windows(2) {
+        for pair in self.lab.computers.windows(2) {
             if pair[0].id.0 >= pair[1].id.0 {
                 return Err(String::from("Компьютеры с невозрастающим id"));
             }
@@ -209,7 +184,7 @@ impl AppData {
             .map(|student| (student.id, student))
             .collect();
 
-        for computer in &self.computers {
+        for computer in &self.lab.computers {
             if computer.max_student() == 0 {
                 return Err(format!(
                     "У компьютера {} нулевая вместимость",
@@ -294,7 +269,7 @@ impl AppData {
         let mut placed = HashSet::new();
         let mut cells = HashSet::new();
 
-        for position in &self.room_layout.positions {
+        for position in &self.lab.room_layout.positions {
             if !computer_ids.contains(&position.computer_id) {
                 return Err(String::from("Раскладка ссылается на неизвестный компьютер"));
             }
@@ -322,12 +297,13 @@ impl AppData {
     }
 
     pub fn computer(&self, id: ComputerId) -> Option<&Computer> {
-        self.computer_index(id).map(|index| &self.computers[index])
+        self.lab.computer(id)
     }
 
+    // Оставлен в публичном API `AppData`; изменять компьютер можно через `Lab`.
+    #[allow(dead_code)]
     pub fn computer_mut(&mut self, id: ComputerId) -> Option<&mut Computer> {
-        self.computer_index(id)
-            .map(|index| &mut self.computers[index])
+        self.lab.computer_mut(id)
     }
 
     pub fn is_queued(&self, id: StudentId) -> bool {
@@ -369,12 +345,13 @@ impl AppData {
             .student_index(student_id)
             .ok_or("Студент не найден")?;
         let computer = self
+            .lab
             .computer_index(computer_id)
             .ok_or("Компьютер не найден")?;
 
         assignment::assign_student(
             &mut self.roster.students[student],
-            &mut self.computers[computer],
+            &mut self.lab.computers[computer],
             &mut self.queue,
         )?;
 
@@ -388,6 +365,7 @@ impl AppData {
             .student_index(student_id)
             .ok_or("Студент не найден")?;
         let computer = self
+            .lab
             .computers
             .iter()
             .position(|computer| computer.students().contains(&student_id))
@@ -403,6 +381,7 @@ impl AppData {
         now: Timestamp,
     ) -> Result<(), String> {
         let computer = self
+            .lab
             .computer_index(computer_id)
             .ok_or("Компьютер не найден")?;
         let student = self
@@ -410,7 +389,10 @@ impl AppData {
             .student_index(student_id)
             .ok_or("Студент не найден")?;
 
-        if !self.computers[computer].students().contains(&student_id) {
+        if !self.lab.computers[computer]
+            .students()
+            .contains(&student_id)
+        {
             return Err("Студент не за этим компьютером".into());
         }
 
@@ -425,7 +407,7 @@ impl AppData {
     ) -> Result<(), String> {
         assignment::unassign_student(
             &mut self.roster.students[student],
-            &mut self.computers[computer],
+            &mut self.lab.computers[computer],
             &mut self.queue,
         )?;
 
@@ -482,47 +464,14 @@ impl AppData {
         room: String,
         seats: usize,
     ) -> Result<ComputerId, String> {
-        let mut computer = Computer::new(
-            ComputerId(0),
-            name.trim().to_owned(),
-            room.trim().to_owned(),
-            seats,
-        )?;
-
-        let id = self.new_computer_id();
-        computer.id = id;
-
-        let (grid_x, grid_y) = layout::next_free_position(&self.room_layout);
-        self.room_layout
-            .add_position(ComputerPosition::new(id, grid_x, grid_y))?;
-        self.computers.push(computer);
-
-        Ok(id)
+        self.lab.add_computer(name, room, seats)
     }
 
     // MARK: Changes
 
     pub fn toggle_computer(&mut self, id: ComputerId, now: Timestamp) -> Result<(), String> {
-        let index = self
-            .computer_index(id)
-            .ok_or_else(|| "Компьютер не найден".to_string())?;
-        let was_online = self.computers[index].availability() == ComputerAvailability::Online;
-        let seated = if was_online {
-            self.computers[index].students().to_vec()
-        } else {
-            Vec::new()
-        };
-
-        let data = self;
-        data.computers[index].toggle(&mut data.roster.students, &mut data.queue)?;
-
-        for student_id in seated {
-            if let Some(student) = data.student_mut(student_id) {
-                student.set_last_exit(now);
-            }
-        }
-
-        Ok(())
+        self.lab
+            .toggle_computer(id, &mut self.roster.students, &mut self.queue, now)
     }
 
     pub fn update_computer(
@@ -533,14 +482,7 @@ impl AppData {
         seats: usize,
         details: ComputerDetails,
     ) -> Result<(), String> {
-        let index = self.computer_index(id).ok_or("Компьютер не найден")?;
-
-        let mut candidate = self.computers[index].clone();
-        candidate.update(name, room, seats)?;
-        candidate.update_details(details)?;
-
-        self.computers[index] = candidate;
-        Ok(())
+        self.lab.update_computer(id, name, room, seats, details)
     }
 
     pub fn update_student(
@@ -568,12 +510,6 @@ impl AppData {
 
         self.current_user = Some(id);
         Ok(())
-    }
-
-    fn computer_index(&self, id: ComputerId) -> Option<usize> {
-        self.computers
-            .binary_search_by_key(&id.0, |computer| computer.id.0)
-            .ok()
     }
 
     pub fn add_note(
@@ -641,21 +577,11 @@ impl AppData {
     }
 
     pub fn archive_computer(&mut self, id: ComputerId) -> Result<(), String> {
-        let computer = self.computer_mut(id).ok_or("Компьютер не найден")?;
-
-        if !computer.students().is_empty() {
-            return Err("Сначала освободите компьютер".into());
-        }
-
-        computer.archive();
-        Ok(())
+        self.lab.archive_computer(id)
     }
 
     pub fn restore_computer(&mut self, id: ComputerId) -> Result<(), String> {
-        self.computer_mut(id)
-            .ok_or("Компьютер не найден")?
-            .restore();
-        Ok(())
+        self.lab.restore_computer(id)
     }
 
     // MARK: Deletion
@@ -679,16 +605,7 @@ impl AppData {
     }
 
     pub fn delete_computer(&mut self, id: ComputerId) -> Result<(), String> {
-        let computer = self.computer(id).ok_or("Компьютер не найден")?;
-
-        if !computer.students().is_empty() {
-            return Err("Сначала освободите компьютер".into());
-        }
-
-        self.computers.retain(|computer| computer.id != id);
-        self.room_layout.remove_position(id);
-
-        Ok(())
+        self.lab.delete_computer(id)
     }
 }
 
@@ -759,10 +676,11 @@ mod tests {
 
         data.roster.users.push(user);
         data.roster.students.push(student);
-        data.computers.push(computer);
+        data.lab.computers.push(computer);
         data.notebook.push(note);
 
-        data.room_layout
+        data.lab
+            .room_layout
             .add_position(ComputerPosition::new(ComputerId::new(5), 3, 4))
             .unwrap();
 
@@ -775,10 +693,10 @@ mod tests {
 
         assert!(data.roster.users.is_empty());
         assert!(data.roster.students.is_empty());
-        assert!(data.computers.is_empty());
+        assert!(data.lab.computers.is_empty());
         assert!(data.notebook.is_empty());
         assert!(data.queue.is_empty());
-        assert!(data.room_layout.positions.is_empty());
+        assert!(data.lab.room_layout.positions.is_empty());
     }
 
     #[test]
@@ -797,7 +715,7 @@ mod tests {
         let loaded: AppData = serde_json::from_str("{\"users\": []}").unwrap();
 
         assert_eq!(loaded.roster.next_user_id, 0);
-        assert!(loaded.computers.is_empty());
+        assert!(loaded.lab.computers.is_empty());
     }
 
     #[test]
@@ -842,7 +760,7 @@ mod tests {
         data.unassign(student, now()).unwrap();
         data.assign(student, ComputerId::new(5), now()).unwrap();
 
-        assert_eq!(data.computers[0].students(), [student]);
+        assert_eq!(data.lab.computers[0].students(), [student]);
         assert!(data.queue.is_empty());
         assert_eq!(
             data.roster.students[0].presence_status(),
@@ -858,13 +776,14 @@ mod tests {
             data.assign(StudentId::new(10), ComputerId::new(5), now())
                 .is_err()
         );
-        assert_eq!(data.computers[0].students(), [StudentId::new(10)]);
+        assert_eq!(data.lab.computers[0].students(), [StudentId::new(10)]);
     }
 
     #[test]
     fn unassign_from_rejects_wrong_computer_and_changes_nothing() {
         let mut data = sample_data();
-        data.computers
+        data.lab
+            .computers
             .push(Computer::new(ComputerId::new(6), "PC-06".into(), "101".into(), 2).unwrap());
 
         assert_eq!(
@@ -872,7 +791,7 @@ mod tests {
             Err("Студент не за этим компьютером".into())
         );
 
-        assert_eq!(data.computers[0].students(), [StudentId::new(10)]);
+        assert_eq!(data.lab.computers[0].students(), [StudentId::new(10)]);
         assert_eq!(
             data.roster.students[0].presence_status(),
             PresenceStatus::AtComputer
@@ -891,8 +810,8 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            via_computer.computers[0].students(),
-            via_student.computers[0].students()
+            via_computer.lab.computers[0].students(),
+            via_student.lab.computers[0].students()
         );
         assert_eq!(
             via_computer.roster.students[0].presence_status(),
@@ -942,7 +861,7 @@ mod tests {
         )
         .unwrap();
         second.seat(&mut duplicate).unwrap();
-        data.computers.push(second);
+        data.lab.computers.push(second);
 
         assert!(data.validate().is_err());
     }
@@ -959,8 +878,9 @@ mod tests {
     fn validation_rejects_overlapping_layout() {
         let mut data = sample_data();
         let second = Computer::new(ComputerId::new(6), "PC-06".into(), "101".into(), 2).unwrap();
-        data.computers.push(second);
-        data.room_layout
+        data.lab.computers.push(second);
+        data.lab
+            .room_layout
             .positions
             .push(ComputerPosition::new(ComputerId::new(6), 3, 4));
 
@@ -982,7 +902,7 @@ mod tests {
         let mut data = AppData::default();
 
         for id in 1..=2 {
-            data.computers.push(
+            data.lab.computers.push(
                 Computer::new(
                     ComputerId::new(id),
                     format!("PC-{id}"),
@@ -995,15 +915,17 @@ mod tests {
 
         assert!(data.normalize_layout().unwrap());
 
-        assert_eq!(data.room_layout.positions.len(), 2);
+        assert_eq!(data.lab.room_layout.positions.len(), 2);
 
         let first = data
+            .lab
             .room_layout
             .positions
             .iter()
             .find(|position| position.computer_id == ComputerId::new(1))
             .unwrap();
         let second = data
+            .lab
             .room_layout
             .positions
             .iter()
@@ -1017,35 +939,40 @@ mod tests {
     #[test]
     fn normalize_layout_returns_false_when_everything_is_placed() {
         let mut data = sample_data();
-        let before = data.room_layout.positions.clone();
+        let before = data.lab.room_layout.positions.clone();
 
         assert!(!data.normalize_layout().unwrap());
 
-        assert_eq!(data.room_layout.positions, before);
+        assert_eq!(data.lab.room_layout.positions, before);
     }
 
     #[test]
     fn normalize_layout_keeps_existing_positions() {
         let mut data = AppData::default();
 
-        data.computers
+        data.lab
+            .computers
             .push(Computer::new(ComputerId::new(1), "PC-1".into(), "101".into(), 1).unwrap());
-        data.room_layout
+        data.lab
+            .room_layout
             .add_position(ComputerPosition::new(ComputerId::new(1), 2, 3))
             .unwrap();
 
-        data.computers
+        data.lab
+            .computers
             .push(Computer::new(ComputerId::new(2), "PC-2".into(), "101".into(), 1).unwrap());
 
         assert!(data.normalize_layout().unwrap());
 
         let first = data
+            .lab
             .room_layout
             .positions
             .iter()
             .find(|position| position.computer_id == ComputerId::new(1))
             .unwrap();
         let second = data
+            .lab
             .room_layout
             .positions
             .iter()
@@ -1091,11 +1018,11 @@ mod tests {
             .add_computer(" PC-01 ".into(), " 101 ".into(), 3)
             .unwrap();
 
-        assert_eq!(data.computers.len(), 1);
-        assert_eq!(data.computers[0].id, id);
-        assert_eq!(data.computers[0].name, "PC-01");
-        assert_eq!(data.computers[0].room, "101");
-        assert_eq!(data.room_layout.positions[0].computer_id, id);
+        assert_eq!(data.lab.computers.len(), 1);
+        assert_eq!(data.lab.computers[0].id, id);
+        assert_eq!(data.lab.computers[0].name, "PC-01");
+        assert_eq!(data.lab.computers[0].room, "101");
+        assert_eq!(data.lab.room_layout.positions[0].computer_id, id);
     }
 
     #[test]
@@ -1103,8 +1030,8 @@ mod tests {
         let mut data = AppData::default();
 
         assert!(data.add_computer("PC-01".into(), "101".into(), 0).is_err());
-        assert!(data.computers.is_empty());
-        assert!(data.room_layout.positions.is_empty());
+        assert!(data.lab.computers.is_empty());
+        assert!(data.lab.room_layout.positions.is_empty());
     }
 
     #[test]
@@ -1114,10 +1041,10 @@ mod tests {
         data.toggle_computer(ComputerId::new(5), now()).unwrap();
 
         assert_eq!(
-            data.computers[0].availability(),
+            data.lab.computers[0].availability(),
             ComputerAvailability::Offline
         );
-        assert!(data.computers[0].students().is_empty());
+        assert!(data.lab.computers[0].students().is_empty());
         assert_eq!(
             data.roster.students[0].presence_status(),
             PresenceStatus::Waiting
@@ -1153,22 +1080,22 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(data.computers[0].name, "PC-55");
-        assert_eq!(data.computers[0].room, "202");
-        assert_eq!(data.computers[0].max_student(), 3);
+        assert_eq!(data.lab.computers[0].name, "PC-55");
+        assert_eq!(data.lab.computers[0].room, "202");
+        assert_eq!(data.lab.computers[0].max_student(), 3);
         assert_eq!(
-            data.computers[0].description,
+            data.lab.computers[0].description,
             Some(String::from("Описание"))
         );
         assert_eq!(
-            data.computers[0].inventory_code,
+            data.lab.computers[0].inventory_code,
             Some(String::from("INV-001"))
         );
         assert_eq!(
-            data.computers[0].mac,
+            data.lab.computers[0].mac,
             Some(String::from("AA:BB:CC:DD:EE:FF"))
         );
-        assert_eq!(data.computers[0].ip, Some(String::from("192.168.1.10")));
+        assert_eq!(data.lab.computers[0].ip, Some(String::from("192.168.1.10")));
     }
 
     #[test]
@@ -1436,7 +1363,7 @@ mod tests {
         data.unassign(StudentId::new(10), now()).unwrap();
         data.archive_computer(id).unwrap();
 
-        assert!(data.computers[0].is_archived());
+        assert!(data.lab.computers[0].is_archived());
     }
 
     #[test]
@@ -1448,7 +1375,7 @@ mod tests {
         data.archive_computer(id).unwrap();
         data.restore_computer(id).unwrap();
 
-        assert!(!data.computers[0].is_archived());
+        assert!(!data.lab.computers[0].is_archived());
     }
 
     #[test]
@@ -1517,8 +1444,8 @@ mod tests {
         data.unassign(StudentId::new(10), now()).unwrap();
         data.delete_computer(ComputerId::new(5)).unwrap();
 
-        assert!(data.computers.is_empty());
-        assert!(data.room_layout.positions.is_empty());
+        assert!(data.lab.computers.is_empty());
+        assert!(data.lab.room_layout.positions.is_empty());
     }
 
     #[test]
@@ -1526,7 +1453,7 @@ mod tests {
         let mut data = sample_data();
 
         assert!(data.delete_computer(ComputerId::new(5)).is_err());
-        assert_eq!(data.computers.len(), 1);
+        assert_eq!(data.lab.computers.len(), 1);
     }
 
     #[test]
@@ -1666,7 +1593,7 @@ mod tests {
             data.add_computer(String::from("PC-01"), String::from("101"), 0)
                 .is_err()
         );
-        assert_eq!(data.next_computer_id, 0);
+        assert_eq!(data.lab.next_computer_id, 0);
     }
 
     #[test]
@@ -1809,7 +1736,7 @@ mod tests {
     #[test]
     fn validation_rejects_unsorted_computer_ids() {
         let mut data = sample_data();
-        data.computers.push(
+        data.lab.computers.push(
             Computer::new(
                 ComputerId::new(4),
                 "PC-04".into(),
@@ -1846,14 +1773,14 @@ mod tests {
     fn computer_index_finds_first_last_and_missing() {
         let mut data = sample_data();
         for id in 6..=10 {
-            data.computers.push(
+            data.lab.computers.push(
                 Computer::new(ComputerId::new(id), format!("PC-{id}"), "101".into(), 1).unwrap(),
             );
         }
 
-        assert_eq!(data.computer_index(ComputerId::new(5)), Some(0));
-        assert_eq!(data.computer_index(ComputerId::new(10)), Some(5));
-        assert_eq!(data.computer_index(ComputerId::new(99)), None);
+        assert_eq!(data.lab.computer_index(ComputerId::new(5)), Some(0));
+        assert_eq!(data.lab.computer_index(ComputerId::new(10)), Some(5));
+        assert_eq!(data.lab.computer_index(ComputerId::new(99)), None);
     }
 
     #[test]
