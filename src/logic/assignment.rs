@@ -66,7 +66,6 @@ mod tests {
         student.join_queue();
         let mut computer = make_computer();
         let mut queue = WaitingQueue::default();
-
         queue.push_back(StudentId(1)).unwrap();
 
         assert!(assign_student(&mut student, &mut computer, &mut queue).is_ok());
@@ -104,7 +103,6 @@ mod tests {
     fn assign_to_offline_computer_fails() {
         let mut student = make_student(1);
         let mut computer = make_computer();
-
         computer
             .toggle(&mut [], &mut WaitingQueue::default())
             .unwrap();
@@ -154,10 +152,7 @@ mod tests {
 
         assert!(computer.students().is_empty());
         assert_eq!(student.presence_status(), PresenceStatus::Waiting);
-
-        let mut expected = WaitingQueue::default();
-        expected.push_back(student.id).unwrap();
-        assert_eq!(queue, expected);
+        assert_eq!(queue.iter().copied().collect::<Vec<_>>(), [student.id]);
     }
 
     #[test]
@@ -186,9 +181,6 @@ mod tests {
 
         assert_eq!(computer.students(), [student.id]);
         assert_eq!(student.presence_status(), PresenceStatus::Waiting);
-
-        let mut expected = WaitingQueue::default();
-        expected.push_back(student.id).unwrap();
-        assert_eq!(queue, expected);
+        assert_eq!(queue.iter().copied().collect::<Vec<_>>(), [student.id]);
     }
 }

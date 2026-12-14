@@ -9,10 +9,10 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use eframe::egui::{Align, Layout, Margin, RichText, Stroke, ThemePreference};
 
+use crate::models::StudentDetails;
 use crate::models::note::MessageId;
 use crate::models::student::TaskStatus;
 use crate::models::{ComputerDetails, ComputerId, Role, StudentId, UserId};
-use crate::storage::data::StudentDetails;
 use crate::storage::session::Session;
 use tabs::Tab;
 use theme::palette;
@@ -91,7 +91,12 @@ pub struct ClassroomManager {
 
 impl ClassroomManager {
     pub fn new(session: Session) -> Self {
-        let first_computer = session.data().computers.first().map(|computer| computer.id);
+        let first_computer = session
+            .data()
+            .lab
+            .computers
+            .first()
+            .map(|computer| computer.id);
         let notice = session.take_notice();
 
         Self {
@@ -270,7 +275,12 @@ impl ClassroomManager {
         let Some(student) = data.student(id) else {
             return;
         };
-        let Some(user) = data.users.iter().find(|user| user.id == student.user_id) else {
+        let Some(user) = data
+            .roster
+            .users
+            .iter()
+            .find(|user| user.id == student.user_id)
+        else {
             return;
         };
 
@@ -324,11 +334,13 @@ impl ClassroomManager {
         let palette = palette(ui.ctx());
         let data = self.session.data();
         let active_computers = data
+            .lab
             .computers
             .iter()
             .filter(|computer| !computer.is_archived())
             .count();
         let active_students = data
+            .roster
             .students
             .iter()
             .filter(|student| !student.is_archived())

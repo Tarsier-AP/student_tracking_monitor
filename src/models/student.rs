@@ -40,6 +40,17 @@ impl TaskStatus {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct StudentDetails {
+    pub email: String,
+    pub phone: String,
+    pub task_title: String,
+    pub task_status: TaskStatus,
+    pub task_deadline: String,
+    pub task_url: String,
+    pub repositories: String,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Task {
     pub title: String,

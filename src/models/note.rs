@@ -58,7 +58,7 @@ impl Note {
     }
 }
 
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct NoteBook {
     notes: Vec<Note>,
@@ -71,10 +71,12 @@ impl NoteBook {
         &self.notes
     }
 
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.notes.len()
     }
 
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.notes.is_empty()
     }

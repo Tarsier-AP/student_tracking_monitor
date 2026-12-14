@@ -66,12 +66,14 @@ impl<'a> MapView<'a> {
     fn build(manager: &'a ClassroomManager) -> Self {
         let data = manager.session.data();
         let computers: HashMap<ComputerId, &Computer> = data
+            .lab
             .computers
             .iter()
             .map(|computer| (computer.id, computer))
             .collect();
 
         let students: HashMap<StudentId, &Student> = data
+            .roster
             .students
             .iter()
             .map(|student| (student.id, student))
@@ -82,7 +84,7 @@ impl<'a> MapView<'a> {
         let mut columns = 1;
         let mut rows = 1;
 
-        for position in &data.room_layout.positions {
+        for position in &data.lab.room_layout.positions {
             let Some(computer) = computers.get(&position.computer_id).copied() else {
                 continue;
             };
@@ -199,6 +201,7 @@ impl ClassroomManager {
         let active = self
             .session
             .data()
+            .lab
             .computers
             .iter()
             .filter(|computer| !computer.is_archived())
@@ -234,7 +237,7 @@ impl ClassroomManager {
         if let Some((computer_id, grid_x, grid_y)) = moved {
             let result = self
                 .session
-                .change(|data| data.room_layout.move_position(computer_id, grid_x, grid_y));
+                .change(|data| data.lab.move_position(computer_id, grid_x, grid_y));
             self.report(result, "Компьютер перемещён");
         }
 
@@ -254,6 +257,7 @@ impl ClassroomManager {
             let data = self.session.data();
 
             for computer in data
+                .lab
                 .computers
                 .iter()
                 .filter(|computer| !computer.is_archived())

@@ -34,11 +34,12 @@ impl ClassroomManager {
         let active = self
             .session
             .data()
+            .roster
             .students
             .iter()
             .filter(|student| !student.is_archived())
             .count();
-        let archived = self.session.data().students.len() - active;
+        let archived = self.session.data().roster.students.len() - active;
 
         ui.horizontal(|ui| {
             ui.label(RichText::new("Студенты").size(18.0).color(palette.text));
@@ -84,6 +85,7 @@ impl ClassroomManager {
         let items: Vec<(StudentId, String, String, egui::Color32)> = self
             .session
             .data()
+            .roster
             .students
             .iter()
             .filter(|student| {
@@ -319,7 +321,11 @@ impl ClassroomManager {
     fn student_view(&self, student_id: StudentId) -> Option<StudentView> {
         let data = self.session.data();
         let student = data.student(student_id)?;
-        let user = data.users.iter().find(|user| user.id == student.user_id)?;
+        let user = data
+            .roster
+            .users
+            .iter()
+            .find(|user| user.id == student.user_id)?;
         let task = student.task.as_ref();
 
         Some(StudentView {
@@ -369,6 +375,7 @@ impl ClassroomManager {
         let authors: Vec<(UserId, String)> = self
             .session
             .data()
+            .roster
             .users
             .iter()
             .filter(|user| !user.is_archived && user.role != Role::Student)
@@ -417,6 +424,7 @@ impl ClassroomManager {
         let names: HashMap<UserId, &str> = self
             .session
             .data()
+            .roster
             .users
             .iter()
             .map(|user| (user.id, user.full_name.as_str()))

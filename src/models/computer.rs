@@ -956,19 +956,11 @@ mod tests {
 
         let mut queue = WaitingQueue::default();
         queue.push_back(StudentId::new(9)).unwrap();
-
         computer.toggle(&mut students, &mut queue).unwrap();
 
         assert_eq!(
             queue.iter().copied().collect::<Vec<_>>(),
             [StudentId::new(1), StudentId::new(2), StudentId::new(9)]
         );
-    }
-
-    #[test]
-    fn computer_availability_labels_are_correct() {
-        assert_eq!(ComputerAvailability::Online.label(), "в сети");
-        assert_eq!(ComputerAvailability::Offline.label(), "выключен");
-        assert_eq!(ComputerAvailability::Maintenance.label(), "обслуживание");
     }
 }

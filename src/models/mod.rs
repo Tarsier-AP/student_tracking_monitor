@@ -22,8 +22,13 @@ pub mod student;
 pub mod user;
 
 pub use computer::{Computer, ComputerAvailability, ComputerDetails, ComputerId};
+
 pub use note::{Note, NoteBook};
+
 pub use queue::WaitingQueue;
+
 pub use room_layout::{ComputerPosition, RoomLayout};
+
 pub use student::{PresenceStatus, Student, StudentDetails, StudentId};
+
 pub use user::{Role, User, UserId};
