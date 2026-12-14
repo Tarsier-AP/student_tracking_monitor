@@ -61,16 +61,31 @@ pub(crate) enum CreateForm {
     Computer,
 }
 
-pub struct ClassroomManager {
-    session: Session,
-    tab: Tab,
-    theme: ThemePreference,
+#[derive(Default)]
+struct Selection {
     selected_student: Option<StudentId>,
     selected_computer: Option<ComputerId>,
-    message: Option<String>,
-    message_is_error: bool,
-    message_at: Option<Instant>,
+}
+
+struct Filters {
     show_archived: bool,
+    student_search: String,
+    computer_search: String,
+    notes_limit: usize,
+}
+
+impl Default for Filters {
+    fn default() -> Self {
+        Self {
+            show_archived: false,
+            student_search: String::new(),
+            computer_search: String::new(),
+            notes_limit: 50,
+        }
+    }
+}
+
+struct Forms {
     create_form: Option<CreateForm>,
     new_student_name: String,
     new_student_group: String,
@@ -84,9 +99,72 @@ pub struct ClassroomManager {
     note_edit: Option<NoteEdit>,
     delete_target: Option<DeleteTarget>,
     note_text: String,
-    notes_limit: usize,
-    student_search: String,
-    computer_search: String,
+}
+
+impl Default for Forms {
+    fn default() -> Self {
+        Self {
+            create_form: None,
+            new_student_name: String::new(),
+            new_student_group: String::new(),
+            new_computer_name: String::new(),
+            new_computer_room: String::new(),
+            new_computer_seats: 1,
+            new_user_name: String::new(),
+            new_user_role: Role::Mentor,
+            computer_edit: None,
+            student_edit: None,
+            note_edit: None,
+            delete_target: None,
+            note_text: String::new(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Notifier {
+    message: Option<String>,
+    is_error: bool,
+    at: Option<Instant>,
+}
+
+impl Notifier {
+    fn set(&mut self, text: String, is_error: bool) {
+        self.message = Some(text);
+        self.is_error = is_error;
+        self.at = Some(Instant::now());
+    }
+
+    fn expire(&mut self, ctx: &egui::Context) {
+        let Some(at) = self.at else {
+            return;
+        };
+
+        let lifetime = if self.is_error { 15 } else { 8 };
+
+        if at.elapsed() >= Duration::from_secs(lifetime) {
+            self.message = None;
+            self.at = None;
+        } else {
+            ctx.request_repaint_after(Duration::from_secs(1));
+        }
+    }
+
+    fn current(&self) -> Option<(&str, bool)> {
+        self.message
+            .as_deref()
+            .map(|message| (message, self.is_error))
+    }
+}
+
+pub struct ClassroomManager {
+    session: Session,
+    notifier: Notifier,
+    tab: Tab,
+    theme: ThemePreference,
+    selection: Selection,
+    filters: Filters,
+    forms: Forms,
 }
 
 impl ClassroomManager {
@@ -101,88 +179,57 @@ impl ClassroomManager {
 
         Self {
             session,
+            notifier: Notifier {
+                message: notice,
+                ..Notifier::default()
+            },
             tab: Tab::default(),
             theme: ThemePreference::System,
-            selected_student: None,
-            selected_computer: first_computer,
-            message: notice,
-            message_is_error: false,
-            message_at: None,
-            show_archived: false,
-            create_form: None,
-            new_student_name: String::new(),
-            new_student_group: String::new(),
-            new_computer_name: String::new(),
-            new_computer_room: String::new(),
-            new_computer_seats: 1,
-            new_user_name: String::new(),
-            new_user_role: Role::Mentor,
-            computer_edit: None,
-            student_edit: None,
-            note_edit: None,
-            delete_target: None,
-            note_text: String::new(),
-            notes_limit: 50,
-            student_search: String::new(),
-            computer_search: String::new(),
-        }
-    }
-
-    fn set_message(&mut self, text: String, is_error: bool) {
-        self.message = Some(text);
-        self.message_is_error = is_error;
-        self.message_at = Some(Instant::now());
-    }
-
-    fn expire_message(&mut self, ctx: &egui::Context) {
-        let Some(at) = self.message_at else {
-            return;
-        };
-
-        let lifetime = if self.message_is_error { 15 } else { 8 };
-
-        if at.elapsed() >= Duration::from_secs(lifetime) {
-            self.message = None;
-            self.message_at = None;
-        } else {
-            ctx.request_repaint_after(Duration::from_secs(1));
+            selection: Selection {
+                selected_computer: first_computer,
+                ..Selection::default()
+            },
+            filters: Filters::default(),
+            forms: Forms::default(),
         }
     }
 
     fn report(&mut self, result: Result<(), String>, success: &str) {
         match result {
-            Ok(()) => self.set_message(success.to_owned(), false),
-            Err(error) => self.set_message(error, true),
+            Ok(()) => self.notifier.set(success.to_owned(), false),
+            Err(error) => self.notifier.set(error, true),
         }
 
         let data = self.session.data();
 
         if self
+            .selection
             .selected_student
             .is_some_and(|id| data.student(id).is_none())
         {
-            self.selected_student = None;
+            self.selection.selected_student = None;
         }
 
         if self
+            .selection
             .selected_computer
             .is_some_and(|id| data.computer(id).is_none())
         {
-            self.selected_computer = None;
+            self.selection.selected_computer = None;
         }
     }
 
     fn add_student(&mut self) -> Result<(), String> {
         self.session.change(|data| {
             data.add_student(
-                self.new_student_name.clone(),
-                self.new_student_group.clone(),
+                self.forms.new_student_name.clone(),
+                self.forms.new_student_group.clone(),
             )?;
             Ok(())
         })?;
 
-        self.new_student_name.clear();
-        self.new_student_group.clear();
+        self.forms.new_student_name.clear();
+        self.forms.new_student_group.clear();
 
         Ok(())
     }
@@ -190,51 +237,51 @@ impl ClassroomManager {
     fn add_computer(&mut self) -> Result<(), String> {
         self.session.change(|data| {
             data.add_computer(
-                self.new_computer_name.clone(),
-                self.new_computer_room.clone(),
-                self.new_computer_seats,
+                self.forms.new_computer_name.clone(),
+                self.forms.new_computer_room.clone(),
+                self.forms.new_computer_seats,
             )?;
             Ok(())
         })?;
 
-        self.new_computer_name.clear();
-        self.new_computer_room.clear();
-        self.new_computer_seats = 1;
+        self.forms.new_computer_name.clear();
+        self.forms.new_computer_room.clear();
+        self.forms.new_computer_seats = 1;
 
         Ok(())
     }
 
     fn add_user(&mut self) -> Result<(), String> {
         self.session.change(|data| {
-            data.add_user(self.new_user_name.clone(), self.new_user_role)?;
+            data.add_user(self.forms.new_user_name.clone(), self.forms.new_user_role)?;
             Ok(())
         })?;
-        self.new_user_name.clear();
+        self.forms.new_user_name.clear();
         Ok(())
     }
 
     fn add_note(&mut self, recipient: UserId) -> Result<(), String> {
         self.session.change(|data| {
-            data.add_note(recipient, self.note_text.clone(), Timestamp::now())?;
+            data.add_note(recipient, self.forms.note_text.clone(), Timestamp::now())?;
             Ok(())
         })?;
-        self.note_text.clear();
+        self.forms.note_text.clear();
         Ok(())
     }
 
     fn assign_to(&mut self, computer_id: ComputerId) -> Result<(), String> {
-        let student = self.selected_student.ok_or("Студент не выбран")?;
+        let student = self.selection.selected_student.ok_or("Студент не выбран")?;
         self.session
             .change(|data| data.assign(student, computer_id, Timestamp::now()))
     }
 
     fn enqueue_selected(&mut self) -> Result<(), String> {
-        let student = self.selected_student.ok_or("Студент не выбран")?;
+        let student = self.selection.selected_student.ok_or("Студент не выбран")?;
         self.session.change(|data| data.enqueue(student))
     }
 
     fn unassign_selected(&mut self) -> Result<(), String> {
-        let student = self.selected_student.ok_or("Студент не выбран")?;
+        let student = self.selection.selected_student.ok_or("Студент не выбран")?;
         self.session
             .change(|data| data.unassign(student, Timestamp::now()))
     }
@@ -249,7 +296,7 @@ impl ClassroomManager {
     }
 
     fn dequeue_selected(&mut self) -> Result<(), String> {
-        let student = self.selected_student.ok_or("Студент не выбран")?;
+        let student = self.selection.selected_student.ok_or("Студент не выбран")?;
         self.session.change(|data| data.dequeue(student))
     }
 
@@ -258,7 +305,7 @@ impl ClassroomManager {
             return;
         };
 
-        self.computer_edit = Some(ComputerEdit {
+        self.forms.computer_edit = Some(ComputerEdit {
             id,
             name: computer.name.clone(),
             room: computer.room.clone(),
@@ -286,7 +333,7 @@ impl ClassroomManager {
 
         let task = student.task.as_ref();
 
-        self.student_edit = Some(StudentEdit {
+        self.forms.student_edit = Some(StudentEdit {
             id,
             name: user.full_name.clone(),
             group: student.group.clone(),
@@ -312,7 +359,7 @@ impl ClassroomManager {
     }
 
     fn start_note_edit(&mut self, id: MessageId, message: String) {
-        self.note_edit = Some(NoteEdit { id, message });
+        self.forms.note_edit = Some(NoteEdit { id, message });
     }
 
     fn central_frame(palette: theme::Palette) -> egui::Frame {
@@ -429,12 +476,8 @@ impl ClassroomManager {
             .show(ui, |ui| {
                 ui.add_space(7.0);
                 ui.horizontal(|ui| {
-                    if let Some(message) = &self.message {
-                        let color = if self.message_is_error {
-                            palette.red
-                        } else {
-                            palette.green
-                        };
+                    if let Some((message, is_error)) = self.notifier.current() {
+                        let color = if is_error { palette.red } else { palette.green };
                         widgets::status_line(ui, color, message);
                     } else if let Some(error) = self.session.read_only() {
                         widgets::status_line(ui, palette.red, error);
@@ -588,9 +631,9 @@ impl ClassroomManager {
         let (action, should_close) = widgets::modal(ctx, "create_student", 420.0, |ui| {
             widgets::modal_title(ui, "Новый студент");
             ui.add_space(12.0);
-            widgets::field(ui, "ФИО", &mut self.new_student_name);
+            widgets::field(ui, "ФИО", &mut self.forms.new_student_name);
             ui.add_space(8.0);
-            widgets::field(ui, "Группа", &mut self.new_student_group);
+            widgets::field(ui, "Группа", &mut self.forms.new_student_group);
             ui.add_space(2.0);
             ui.label(
                 RichText::new("Студент появится в списке как отсутствующий.")
@@ -598,13 +641,13 @@ impl ClassroomManager {
                     .color(palette.muted),
             );
 
-            let can_add = !self.new_student_name.trim().is_empty()
-                && !self.new_student_group.trim().is_empty();
+            let can_add = !self.forms.new_student_name.trim().is_empty()
+                && !self.forms.new_student_group.trim().is_empty();
             widgets::form_footer(ui, "Добавить", ButtonKind::Primary, can_add)
         });
 
         if action.cancel || should_close {
-            self.create_form = None;
+            self.forms.create_form = None;
             return;
         }
 
@@ -613,7 +656,7 @@ impl ClassroomManager {
             let saved = result.is_ok();
             self.report(result, "Студент добавлен");
             if saved {
-                self.create_form = None;
+                self.forms.create_form = None;
             }
         }
     }
@@ -623,27 +666,31 @@ impl ClassroomManager {
         let (action, should_close) = widgets::modal(ctx, "create_user", 380.0, |ui| {
             widgets::modal_title(ui, "Новый пользователь");
             ui.add_space(12.0);
-            widgets::field(ui, "ФИО", &mut self.new_user_name);
+            widgets::field(ui, "ФИО", &mut self.forms.new_user_name);
             ui.add_space(8.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
                 ui.label(RichText::new("Роль").size(12.0).color(palette.muted));
                 egui::ComboBox::from_id_salt("new_user_role")
                     .width(ui.available_width())
-                    .selected_text(role_label(self.new_user_role))
+                    .selected_text(role_label(self.forms.new_user_role))
                     .show_ui(ui, |ui| {
                         for role in [Role::Mentor, Role::Supervisor, Role::Admin] {
-                            ui.selectable_value(&mut self.new_user_role, role, role_label(role));
+                            ui.selectable_value(
+                                &mut self.forms.new_user_role,
+                                role,
+                                role_label(role),
+                            );
                         }
                     });
             });
 
-            let can_add = !self.new_user_name.trim().is_empty();
+            let can_add = !self.forms.new_user_name.trim().is_empty();
             widgets::form_footer(ui, "Добавить", ButtonKind::Primary, can_add)
         });
 
         if action.cancel || should_close {
-            self.create_form = None;
+            self.forms.create_form = None;
             return;
         }
 
@@ -652,7 +699,7 @@ impl ClassroomManager {
             let saved = result.is_ok();
             self.report(result, "Пользователь добавлен");
             if saved {
-                self.create_form = None;
+                self.forms.create_form = None;
             }
         }
     }
@@ -662,9 +709,9 @@ impl ClassroomManager {
         let (action, should_close) = widgets::modal(ctx, "create_computer", 420.0, |ui| {
             widgets::modal_title(ui, "Новый компьютер");
             ui.add_space(12.0);
-            widgets::field(ui, "Имя компьютера", &mut self.new_computer_name);
+            widgets::field(ui, "Имя компьютера", &mut self.forms.new_computer_name);
             ui.add_space(8.0);
-            widgets::field(ui, "Номер аудитории", &mut self.new_computer_room);
+            widgets::field(ui, "Номер аудитории", &mut self.forms.new_computer_room);
             ui.add_space(8.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
@@ -673,17 +720,17 @@ impl ClassroomManager {
                         .size(12.0)
                         .color(palette.muted),
                 );
-                ui.add(egui::DragValue::new(&mut self.new_computer_seats).range(1..=99));
+                ui.add(egui::DragValue::new(&mut self.forms.new_computer_seats).range(1..=99));
             });
 
-            let can_add = !self.new_computer_name.trim().is_empty()
-                && !self.new_computer_room.trim().is_empty()
-                && self.new_computer_seats > 0;
+            let can_add = !self.forms.new_computer_name.trim().is_empty()
+                && !self.forms.new_computer_room.trim().is_empty()
+                && self.forms.new_computer_seats > 0;
             widgets::form_footer(ui, "Добавить", ButtonKind::Primary, can_add)
         });
 
         if action.cancel || should_close {
-            self.create_form = None;
+            self.forms.create_form = None;
             return;
         }
 
@@ -692,13 +739,13 @@ impl ClassroomManager {
             let saved = result.is_ok();
             self.report(result, "Компьютер добавлен");
             if saved {
-                self.create_form = None;
+                self.forms.create_form = None;
             }
         }
     }
 
     fn student_edit_modal(&mut self, ctx: &egui::Context) {
-        let Some(mut edit) = self.student_edit.take() else {
+        let Some(mut edit) = self.forms.student_edit.take() else {
             return;
         };
         let palette = palette(ctx);
@@ -776,17 +823,17 @@ impl ClassroomManager {
             });
 
             if result.is_err() {
-                self.student_edit = Some(edit);
+                self.forms.student_edit = Some(edit);
             }
 
             self.report(result, "Студент обновлён");
         } else {
-            self.student_edit = Some(edit);
+            self.forms.student_edit = Some(edit);
         }
     }
 
     fn computer_edit_modal(&mut self, ctx: &egui::Context) {
-        let Some(mut edit) = self.computer_edit.take() else {
+        let Some(mut edit) = self.forms.computer_edit.take() else {
             return;
         };
 
@@ -836,17 +883,17 @@ impl ClassroomManager {
             });
 
             if result.is_err() {
-                self.computer_edit = Some(edit);
+                self.forms.computer_edit = Some(edit);
             }
 
             self.report(result, "Компьютер обновлён");
         } else {
-            self.computer_edit = Some(edit);
+            self.forms.computer_edit = Some(edit);
         }
     }
 
     fn note_edit_modal(&mut self, ctx: &egui::Context) {
-        let Some(mut edit) = self.note_edit.take() else {
+        let Some(mut edit) = self.forms.note_edit.take() else {
             return;
         };
 
@@ -867,12 +914,12 @@ impl ClassroomManager {
                 .change(|data| data.edit_note(edit.id, edit.message.clone(), Timestamp::now()));
 
             if result.is_err() {
-                self.note_edit = Some(edit);
+                self.forms.note_edit = Some(edit);
             }
 
             self.report(result, "Заметка обновлена");
         } else {
-            self.note_edit = Some(edit);
+            self.forms.note_edit = Some(edit);
         }
     }
 
@@ -925,7 +972,7 @@ impl ClassroomManager {
         });
 
         if action.cancel || should_close {
-            self.delete_target = None;
+            self.forms.delete_target = None;
             return;
         }
 
@@ -940,31 +987,31 @@ impl ClassroomManager {
                 DeleteTarget::Student(_) | DeleteTarget::Computer(_) => "Удалено",
             };
             self.report(result, success);
-            self.delete_target = None;
+            self.forms.delete_target = None;
         }
     }
 
     fn draw_modals(&mut self, ctx: &egui::Context) {
-        match self.create_form {
+        match self.forms.create_form {
             Some(CreateForm::Student) => self.create_student_modal(ctx),
             Some(CreateForm::User) => self.create_user_modal(ctx),
             Some(CreateForm::Computer) => self.create_computer_modal(ctx),
             None => {}
         }
 
-        if self.student_edit.is_some() {
+        if self.forms.student_edit.is_some() {
             self.student_edit_modal(ctx);
         }
 
-        if self.computer_edit.is_some() {
+        if self.forms.computer_edit.is_some() {
             self.computer_edit_modal(ctx);
         }
 
-        if self.note_edit.is_some() {
+        if self.forms.note_edit.is_some() {
             self.note_edit_modal(ctx);
         }
 
-        if let Some(target) = self.delete_target {
+        if let Some(target) = self.forms.delete_target {
             self.delete_modal(ctx, target);
         }
     }
@@ -978,7 +1025,7 @@ impl eframe::App for ClassroomManager {
 
         let ctx = ui.ctx().clone();
         self.draw_modals(&ctx);
-        self.expire_message(&ctx);
+        self.notifier.expire(&ctx);
     }
 
     fn on_exit(&mut self) {

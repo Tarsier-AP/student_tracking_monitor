@@ -75,8 +75,10 @@ impl ClassroomManager {
                         right: None,
                     };
 
-                    if widgets::list_row(ui, self.selected_student == Some(id), row).clicked() {
-                        self.selected_student = Some(id);
+                    if widgets::list_row(ui, self.selection.selected_student == Some(id), row)
+                        .clicked()
+                    {
+                        self.selection.selected_student = Some(id);
                     }
                 }
             });
@@ -85,7 +87,7 @@ impl ClassroomManager {
     pub(crate) fn draw_queue_details(&mut self, ui: &mut egui::Ui) {
         let palette = palette(ui.ctx());
 
-        let Some(student_id) = self.selected_student else {
+        let Some(student_id) = self.selection.selected_student else {
             widgets::empty_state(
                 ui,
                 "Студент не выбран",
@@ -110,7 +112,7 @@ impl ClassroomManager {
         };
 
         if self.session.data().student(student_id).is_none() {
-            self.selected_student = None;
+            self.selection.selected_student = None;
             return;
         }
 

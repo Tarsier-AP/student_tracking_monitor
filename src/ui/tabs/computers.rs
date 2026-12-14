@@ -48,10 +48,10 @@ impl ClassroomManager {
                 |ui| {
                     if widgets::button(ui, "+ Компьютер", ButtonKind::Primary, true).clicked()
                     {
-                        self.create_form = Some(CreateForm::Computer);
+                        self.forms.create_form = Some(CreateForm::Computer);
                     }
                     ui.add_space(6.0);
-                    ui.checkbox(&mut self.show_archived, "Архив");
+                    ui.checkbox(&mut self.filters.show_archived, "Архив");
                 },
             );
         });
@@ -68,7 +68,7 @@ impl ClassroomManager {
         widgets::divider(ui);
         ui.add_space(4.0);
         ui.add(
-            eframe::egui::TextEdit::singleline(&mut self.computer_search)
+            eframe::egui::TextEdit::singleline(&mut self.filters.computer_search)
                 .hint_text("Поиск по имени или аудитории")
                 .desired_width(f32::INFINITY),
         );
@@ -81,11 +81,15 @@ impl ClassroomManager {
             .computers
             .iter()
             .filter(|computer| {
-                if !self.show_archived && computer.is_archived() {
+                if !self.filters.show_archived && computer.is_archived() {
                     return false;
                 }
 
-                matches_search(&computer.name, &computer.room, &self.computer_search)
+                matches_search(
+                    &computer.name,
+                    &computer.room,
+                    &self.filters.computer_search,
+                )
             })
             .map(|computer| {
                 let occupied = computer.students().len();
@@ -119,7 +123,7 @@ impl ClassroomManager {
             .collect();
 
         if items.is_empty() {
-            if self.computer_search.trim().is_empty() {
+            if self.filters.computer_search.trim().is_empty() {
                 widgets::empty_state(
                     ui,
                     "Компьютеров пока нет",
@@ -146,9 +150,9 @@ impl ClassroomManager {
                         right: Some((&right, palette.secondary)),
                     };
 
-                    let selected = self.selected_computer == Some(id);
+                    let selected = self.selection.selected_computer == Some(id);
                     if widgets::list_row(ui, selected, row).clicked() {
-                        self.selected_computer = Some(id);
+                        self.selection.selected_computer = Some(id);
                     }
                 }
             });
@@ -163,7 +167,7 @@ impl ClassroomManager {
 
     fn draw_computer_details_contents(&mut self, ui: &mut eframe::egui::Ui) {
         let palette = palette(ui.ctx());
-        let Some(computer_id) = self.selected_computer else {
+        let Some(computer_id) = self.selection.selected_computer else {
             widgets::empty_state(
                 ui,
                 "Компьютер не выбран",
@@ -173,7 +177,7 @@ impl ClassroomManager {
         };
 
         let Some(view) = self.computer_view(computer_id) else {
-            self.selected_computer = None;
+            self.selection.selected_computer = None;
             return;
         };
 
@@ -213,7 +217,7 @@ impl ClassroomManager {
             };
             if widgets::small_button(ui, toggle_label, ButtonKind::Secondary, true).clicked() {
                 if view.availability == ComputerAvailability::Online && view.occupied > 0 {
-                    self.delete_target =
+                    self.forms.delete_target =
                         Some(crate::ui::DeleteTarget::OfflineComputer(computer_id));
                 } else {
                     let result = self
@@ -252,7 +256,7 @@ impl ClassroomManager {
             if widgets::small_button(ui, "Удалить", ButtonKind::Danger, view.occupied == 0)
                 .clicked()
             {
-                self.delete_target = Some(crate::ui::DeleteTarget::Computer(computer_id));
+                self.forms.delete_target = Some(crate::ui::DeleteTarget::Computer(computer_id));
             }
         });
 
@@ -382,7 +386,7 @@ impl ClassroomManager {
 
         let selected_name = eligible
             .iter()
-            .find(|(id, _)| Some(*id) == self.selected_student)
+            .find(|(id, _)| Some(*id) == self.selection.selected_student)
             .map(|(_, name)| name.as_str())
             .unwrap_or("Выберите студента");
 
@@ -391,14 +395,14 @@ impl ClassroomManager {
             .selected_text(selected_name)
             .show_ui(ui, |ui| {
                 for (id, name) in &eligible {
-                    ui.selectable_value(&mut self.selected_student, Some(*id), name);
+                    ui.selectable_value(&mut self.selection.selected_student, Some(*id), name);
                 }
             });
 
         ui.add_space(6.0);
         let can_seat = eligible
             .iter()
-            .any(|(id, _)| Some(*id) == self.selected_student);
+            .any(|(id, _)| Some(*id) == self.selection.selected_student);
 
         if widgets::button(ui, "Посадить", ButtonKind::Primary, can_seat).clicked() {
             let result = self.assign_to(computer_id);

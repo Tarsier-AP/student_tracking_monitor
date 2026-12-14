@@ -52,14 +52,14 @@ impl ClassroomManager {
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if widgets::button(ui, "+ Студент", ButtonKind::Primary, true).clicked() {
-                    self.create_form = Some(CreateForm::Student);
+                    self.forms.create_form = Some(CreateForm::Student);
                 }
                 if widgets::button(ui, "+ Пользователь", ButtonKind::Secondary, true).clicked()
                 {
-                    self.create_form = Some(CreateForm::User);
+                    self.forms.create_form = Some(CreateForm::User);
                 }
                 ui.add_space(6.0);
-                ui.checkbox(&mut self.show_archived, "Архив");
+                ui.checkbox(&mut self.filters.show_archived, "Архив");
             });
         });
 
@@ -76,7 +76,7 @@ impl ClassroomManager {
         ui.add_space(4.0);
 
         ui.add(
-            egui::TextEdit::singleline(&mut self.student_search)
+            egui::TextEdit::singleline(&mut self.filters.student_search)
                 .hint_text("Поиск по имени или группе")
                 .desired_width(f32::INFINITY),
         );
@@ -89,12 +89,12 @@ impl ClassroomManager {
             .students
             .iter()
             .filter(|student| {
-                if !self.show_archived && student.is_archived() {
+                if !self.filters.show_archived && student.is_archived() {
                     return false;
                 }
 
                 let name = names.get(&student.id).copied().unwrap_or("");
-                matches_search(name, &student.group, &self.student_search)
+                matches_search(name, &student.group, &self.filters.student_search)
             })
             .map(|student| {
                 let name = names
@@ -119,7 +119,7 @@ impl ClassroomManager {
             .collect();
 
         if items.is_empty() {
-            if self.student_search.trim().is_empty() {
+            if self.filters.student_search.trim().is_empty() {
                 widgets::empty_state(
                     ui,
                     "Студентов пока нет",
@@ -144,8 +144,10 @@ impl ClassroomManager {
                         right: None,
                     };
 
-                    if widgets::list_row(ui, self.selected_student == Some(id), row).clicked() {
-                        self.selected_student = Some(id);
+                    if widgets::list_row(ui, self.selection.selected_student == Some(id), row)
+                        .clicked()
+                    {
+                        self.selection.selected_student = Some(id);
                     }
                 }
             });
@@ -160,7 +162,7 @@ impl ClassroomManager {
 
     fn draw_student_details_contents(&mut self, ui: &mut egui::Ui) {
         let palette = palette(ui.ctx());
-        let Some(student_id) = self.selected_student else {
+        let Some(student_id) = self.selection.selected_student else {
             widgets::empty_state(
                 ui,
                 "Студент не выбран",
@@ -170,7 +172,7 @@ impl ClassroomManager {
         };
 
         let Some(view) = self.student_view(student_id) else {
-            self.selected_student = None;
+            self.selection.selected_student = None;
             return;
         };
 
@@ -247,7 +249,7 @@ impl ClassroomManager {
             if view.presence == PresenceStatus::Absent
                 && widgets::small_button(ui, "Удалить", ButtonKind::Danger, true).clicked()
             {
-                self.delete_target = Some(crate::ui::DeleteTarget::Student(student_id));
+                self.forms.delete_target = Some(crate::ui::DeleteTarget::Student(student_id));
             }
         });
 
@@ -417,7 +419,7 @@ impl ClassroomManager {
             );
             if widgets::small_button(ui, "+ Пользователь", ButtonKind::Secondary, true).clicked()
             {
-                self.create_form = Some(CreateForm::User);
+                self.forms.create_form = Some(CreateForm::User);
             }
         }
 
@@ -433,11 +435,11 @@ impl ClassroomManager {
         let notes = self
             .session
             .data()
-            .recent_notes(recipient, self.notes_limit + 1);
-        let has_more = notes.len() > self.notes_limit;
+            .recent_notes(recipient, self.filters.notes_limit + 1);
+        let has_more = notes.len() > self.filters.notes_limit;
         let mut edit = None;
 
-        for note in notes.iter().copied().take(self.notes_limit) {
+        for note in notes.iter().copied().take(self.filters.notes_limit) {
             let author = names.get(&note.sent_by).copied().unwrap_or("—");
             let edited = if note.edited_at.is_some() {
                 " · изменено"
@@ -475,7 +477,7 @@ impl ClassroomManager {
         if has_more
             && widgets::small_button(ui, "Показать старые", ButtonKind::Quiet, true).clicked()
         {
-            self.notes_limit += 50;
+            self.filters.notes_limit += 50;
         }
 
         if let Some((id, message)) = edit {
@@ -483,12 +485,12 @@ impl ClassroomManager {
         }
 
         ui.add_space(10.0);
-        widgets::field_multiline(ui, "Новая заметка", &mut self.note_text, 3);
+        widgets::field_multiline(ui, "Новая заметка", &mut self.forms.note_text, 3);
 
         let can_add = authors
             .iter()
             .any(|(id, _)| Some(*id) == self.session.data().current_user)
-            && !self.note_text.trim().is_empty();
+            && !self.forms.note_text.trim().is_empty();
 
         if widgets::small_button(ui, "Добавить заметку", ButtonKind::Primary, can_add).clicked()
         {

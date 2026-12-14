@@ -224,7 +224,7 @@ impl ClassroomManager {
             return;
         }
 
-        let mut selected = self.selected_computer;
+        let mut selected = self.selection.selected_computer;
         let mut moved = None;
 
         {
@@ -232,7 +232,7 @@ impl ClassroomManager {
             draw_cells(ui, &map, &mut selected, &mut moved);
         }
 
-        self.selected_computer = selected;
+        self.selection.selected_computer = selected;
 
         if let Some((computer_id, grid_x, grid_y)) = moved {
             let result = self
@@ -339,7 +339,7 @@ impl ClassroomManager {
         );
         ui.add_space(8.0);
 
-        let Some(computer_id) = self.selected_computer else {
+        let Some(computer_id) = self.selection.selected_computer else {
             card_frame(palette).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(
@@ -363,7 +363,7 @@ impl ClassroomManager {
             .is_some_and(|computer| !computer.is_archived());
 
         if !exists {
-            self.selected_computer = None;
+            self.selection.selected_computer = None;
             return;
         }
 
@@ -457,7 +457,7 @@ impl ClassroomManager {
 
                 if widgets::small_button(ui, toggle, ButtonKind::Secondary, true).clicked() {
                     if view.availability == ComputerAvailability::Online && view.occupied > 0 {
-                        self.delete_target =
+                        self.forms.delete_target =
                             Some(crate::ui::DeleteTarget::OfflineComputer(computer_id));
                     } else {
                         let result = self
