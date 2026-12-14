@@ -16,13 +16,16 @@ pub const MAX_TEXT_LEN: usize = 256;
 
 pub mod computer;
 pub mod note;
+pub mod queue;
 pub mod room_layout;
 pub mod student;
 pub mod user;
 
 pub use computer::{Computer, ComputerAvailability, ComputerDetails, ComputerId};
 
-pub use note::Note;
+pub use note::{Note, NoteBook};
+
+pub use queue::WaitingQueue;
 
 pub use room_layout::{ComputerPosition, RoomLayout};
 

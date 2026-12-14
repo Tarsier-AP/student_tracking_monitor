@@ -58,6 +58,107 @@ impl Note {
     }
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct NoteBook {
+    notes: Vec<Note>,
+    #[serde(skip)]
+    next_note_id: u64,
+}
+
+impl NoteBook {
+    pub fn notes(&self) -> &[Note] {
+        &self.notes
+    }
+
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.notes.len()
+    }
+
+    #[cfg(test)]
+    pub fn is_empty(&self) -> bool {
+        self.notes.is_empty()
+    }
+
+    pub fn get(&self, id: MessageId) -> Option<&Note> {
+        self.index(id).map(|index| &self.notes[index])
+    }
+
+    pub fn add(
+        &mut self,
+        sent_by: UserId,
+        sent_to: UserId,
+        message: String,
+        created_at: Timestamp,
+    ) -> Result<MessageId, String> {
+        let id = MessageId(
+            self.next_note_id
+                .max(self.notes.last().map_or(0, |note| note.id.0))
+                + 1,
+        );
+        let note = Note::new(id, sent_by, sent_to, message, created_at)?;
+
+        self.next_note_id = id.0;
+        self.notes.push(note);
+
+        Ok(id)
+    }
+
+    pub fn edit(
+        &mut self,
+        id: MessageId,
+        message: String,
+        edited_at: Timestamp,
+    ) -> Result<(), String> {
+        let index = self.index(id).ok_or("Заметка не найдена")?;
+        self.notes[index].edit(message, edited_at)
+    }
+
+    /// Новые сначала. Идём с конца, поэтому на первом совпадении не останавливаемся:
+    /// заметки отсортированы по возрастанию id и для получателя их немного.
+    pub fn recent_for(&self, recipient: UserId, limit: usize) -> Vec<&Note> {
+        self.notes
+            .iter()
+            .rev()
+            .filter(|note| note.sent_to == recipient)
+            .take(limit)
+            .collect()
+    }
+
+    pub fn normalize_counter(&mut self) {
+        self.next_note_id = self
+            .next_note_id
+            .max(self.notes.last().map_or(0, |note| note.id.0));
+    }
+
+    fn index(&self, id: MessageId) -> Option<usize> {
+        self.notes
+            .binary_search_by_key(&id.0, |note| note.id.0)
+            .ok()
+    }
+
+    #[cfg(test)]
+    pub fn next_id(&self) -> u64 {
+        self.next_note_id
+    }
+
+    #[cfg(test)]
+    pub fn push(&mut self, note: Note) {
+        self.notes.push(note);
+    }
+
+    #[cfg(test)]
+    pub fn pop(&mut self) -> Option<Note> {
+        self.notes.pop()
+    }
+
+    #[cfg(test)]
+    pub fn clear(&mut self) {
+        self.notes.clear();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,5 +369,72 @@ mod tests {
         );
 
         assert_eq!(note.message, original);
+    }
+
+    #[test]
+    fn note_book_add_assigns_increasing_ids() {
+        let mut book = NoteBook::default();
+
+        let first = book
+            .add(
+                UserId::new(2),
+                UserId::new(3),
+                String::from("Первая"),
+                created_at(),
+            )
+            .unwrap();
+        let second = book
+            .add(
+                UserId::new(2),
+                UserId::new(3),
+                String::from("Вторая"),
+                created_at(),
+            )
+            .unwrap();
+
+        assert_eq!(first, MessageId::new(1));
+        assert_eq!(second, MessageId::new(2));
+        assert_eq!(book.get(first).unwrap().message, "Первая");
+        assert!(book.get(MessageId::new(99)).is_none());
+    }
+
+    #[test]
+    fn note_book_recent_for_filters_and_caps() {
+        let mut book = NoteBook::default();
+
+        for id in 1..=5 {
+            let to = if id % 2 == 0 { 3 } else { 4 };
+            book.add(
+                UserId::new(2),
+                UserId::new(to),
+                format!("Заметка {id}"),
+                created_at(),
+            )
+            .unwrap();
+        }
+
+        let recent = book.recent_for(UserId::new(3), 2);
+
+        assert_eq!(recent.len(), 2);
+        assert_eq!(recent[0].message, "Заметка 4");
+        assert_eq!(recent[1].message, "Заметка 2");
+        assert!(book.recent_for(UserId::new(9), 10).is_empty());
+    }
+
+    #[test]
+    fn note_book_serializes_as_plain_note_array() {
+        let mut book = NoteBook::default();
+        book.add(
+            UserId::new(2),
+            UserId::new(3),
+            String::from("Привет"),
+            created_at(),
+        )
+        .unwrap();
+
+        let json = serde_json::to_value(&book).unwrap();
+
+        assert!(json.is_array());
+        assert_eq!(json[0]["message"], "Привет");
     }
 }
