@@ -72,6 +72,7 @@ impl<'a> MapView<'a> {
             .collect();
 
         let students: HashMap<StudentId, &Student> = data
+            .roster
             .students
             .iter()
             .map(|student| (student.id, student))

@@ -107,10 +107,11 @@ mod tests {
     fn valid_data() -> AppData {
         let mut data = AppData::default();
 
-        data.users
+        data.roster
+            .users
             .push(User::new(UserId::new(1), "Иван Иванов".into(), Role::Mentor).unwrap());
 
-        data.students.push(
+        data.roster.students.push(
             Student::new(
                 StudentId::new(10),
                 UserId::new(1),
@@ -152,9 +153,9 @@ mod tests {
             })
             .unwrap();
 
-        assert_eq!(session.last_good.users.len(), 2);
-        assert_eq!(session.last_good.students.len(), 1);
-        assert_eq!(session.last_good.students[0].id, StudentId::new(10));
+        assert_eq!(session.last_good.roster.users.len(), 2);
+        assert_eq!(session.last_good.roster.students.len(), 1);
+        assert_eq!(session.last_good.roster.students[0].id, StudentId::new(10));
     }
 
     #[test]
@@ -162,7 +163,7 @@ mod tests {
         let mut session = Session::open(Box::new(MemoryStore::new(valid_data())));
 
         let result = session.change(|data| {
-            data.students.push(
+            data.roster.students.push(
                 Student::new(
                     StudentId::new(10),
                     UserId::new(1),
@@ -175,9 +176,9 @@ mod tests {
         });
 
         assert!(result.is_err());
-        assert_eq!(session.data().students.len(), 1);
-        assert_eq!(session.data().students[0].id, StudentId::new(10));
-        assert_eq!(session.data().users.len(), 1);
+        assert_eq!(session.data().roster.students.len(), 1);
+        assert_eq!(session.data().roster.students[0].id, StudentId::new(10));
+        assert_eq!(session.data().roster.users.len(), 1);
     }
 
     #[test]
@@ -185,12 +186,12 @@ mod tests {
         let mut session = Session::open(Box::new(MemoryStore::new(valid_data())));
 
         let result = session.change(|data| {
-            data.users.clear();
+            data.roster.users.clear();
             Err(String::from("ошибка"))
         });
 
         assert_eq!(result.unwrap_err(), "ошибка");
-        assert_eq!(session.data().users.len(), 1);
+        assert_eq!(session.data().roster.users.len(), 1);
     }
 
     #[test]
@@ -198,13 +199,14 @@ mod tests {
         let mut session = Session::open(Box::new(MemoryStore::new(valid_data())));
 
         let result = session.change(|data| {
-            data.users
+            data.roster
+                .users
                 .push(User::new(UserId::new(1), "Дубль".into(), Role::Mentor).unwrap());
             Ok(())
         });
 
         assert!(result.unwrap_err().starts_with("Изменения отменены"));
-        assert_eq!(session.data().users.len(), 1);
+        assert_eq!(session.data().roster.users.len(), 1);
     }
 
     #[test]
@@ -215,14 +217,14 @@ mod tests {
         let mut session = Session::open(Box::new(store));
 
         let result = session.change(|data| {
-            data.users.clear();
-            data.students.clear();
+            data.roster.users.clear();
+            data.roster.students.clear();
             Ok(())
         });
 
         assert!(result.is_err());
         assert!(session.is_dirty());
-        assert!(session.data().users.is_empty());
+        assert!(session.data().roster.users.is_empty());
     }
 
     #[test]
@@ -235,8 +237,8 @@ mod tests {
 
         session
             .change(|data| {
-                data.users.clear();
-                data.students.clear();
+                data.roster.users.clear();
+                data.roster.students.clear();
                 Ok(())
             })
             .unwrap_err();
@@ -247,14 +249,14 @@ mod tests {
 
         session
             .change(|data| {
-                data.users.clear();
-                data.students.clear();
+                data.roster.users.clear();
+                data.roster.students.clear();
                 Ok(())
             })
             .unwrap();
 
         assert!(!session.is_dirty());
-        assert!(handle.stored_data().users.is_empty());
+        assert!(handle.stored_data().roster.users.is_empty());
     }
 
     #[test]
@@ -267,8 +269,8 @@ mod tests {
 
         session
             .change(|data| {
-                data.users.clear();
-                data.students.clear();
+                data.roster.users.clear();
+                data.roster.students.clear();
                 Ok(())
             })
             .unwrap_err();
@@ -280,7 +282,7 @@ mod tests {
         session.flush().unwrap();
 
         assert!(!session.is_dirty());
-        assert_eq!(handle.stored_data().users.len(), 0);
+        assert_eq!(handle.stored_data().roster.users.len(), 0);
     }
 
     #[test]
@@ -291,7 +293,7 @@ mod tests {
         let session = Session::open(Box::new(store));
 
         assert!(session.read_only().is_some());
-        assert!(session.data().users.is_empty());
-        assert!(session.data().students.is_empty());
+        assert!(session.data().roster.users.is_empty());
+        assert!(session.data().roster.students.is_empty());
     }
 }

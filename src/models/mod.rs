@@ -29,6 +29,6 @@ pub use queue::WaitingQueue;
 
 pub use room_layout::{ComputerPosition, RoomLayout};
 
-pub use student::{PresenceStatus, Student, StudentId};
+pub use student::{PresenceStatus, Student, StudentDetails, StudentId};
 
 pub use user::{Role, User, UserId};

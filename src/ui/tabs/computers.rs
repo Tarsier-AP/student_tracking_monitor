@@ -338,6 +338,7 @@ impl ClassroomManager {
             })
             .collect();
         let eligible: Vec<(StudentId, String)> = data
+            .roster
             .students
             .iter()
             .filter(|student| computer.can_seat(student).is_ok())

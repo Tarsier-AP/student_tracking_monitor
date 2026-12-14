@@ -74,8 +74,8 @@ struct Parts {
 fn split(data: &AppData) -> Parts {
     Parts {
         people: PeopleFile {
-            users: data.users.clone(),
-            students: data.students.clone(),
+            users: data.roster.users.clone(),
+            students: data.roster.students.clone(),
         },
         lab: LabFile {
             computers: data.computers.clone(),
@@ -88,8 +88,8 @@ fn split(data: &AppData) -> Parts {
             schema_version: data.schema_version,
             queue: data.queue.clone(),
             current_user: data.current_user,
-            next_user_id: data.next_user_id,
-            next_student_id: data.next_student_id,
+            next_user_id: data.roster.next_user_id,
+            next_student_id: data.roster.next_student_id,
             next_computer_id: data.next_computer_id,
         },
     }
@@ -98,15 +98,17 @@ fn split(data: &AppData) -> Parts {
 fn join(parts: Parts) -> AppData {
     AppData {
         schema_version: parts.state.schema_version,
-        users: parts.people.users,
-        students: parts.people.students,
+        roster: crate::storage::roster::Roster {
+            users: parts.people.users,
+            students: parts.people.students,
+            next_user_id: parts.state.next_user_id,
+            next_student_id: parts.state.next_student_id,
+        },
         computers: parts.lab.computers,
         current_user: parts.state.current_user,
         notebook: parts.notes.notes,
         queue: parts.state.queue,
         room_layout: parts.lab.room_layout,
-        next_user_id: parts.state.next_user_id,
-        next_student_id: parts.state.next_student_id,
         next_computer_id: parts.state.next_computer_id,
     }
 }
@@ -433,7 +435,7 @@ mod tests {
             fs::write(dir.file(name), b"untouched").unwrap();
         }
 
-        data.users[0].full_name = String::from("Новое имя");
+        data.roster.users[0].full_name = String::from("Новое имя");
 
         store.save(&data).unwrap();
 
@@ -484,8 +486,8 @@ mod tests {
 
         let loaded = store.load().unwrap();
 
-        assert!(loaded.users.is_empty());
-        assert!(loaded.students.is_empty());
+        assert!(loaded.roster.users.is_empty());
+        assert!(loaded.roster.students.is_empty());
         assert!(loaded.computers.is_empty());
         assert!(loaded.notebook.is_empty());
         assert!(loaded.queue.is_empty());
@@ -544,7 +546,7 @@ mod tests {
 
         let loaded = store.load().unwrap();
 
-        assert!(!loaded.users.is_empty());
+        assert!(!loaded.roster.users.is_empty());
         assert_eq!(fs::read(&migrated).unwrap(), b"first migration".to_vec());
         assert!(legacy.exists());
     }
