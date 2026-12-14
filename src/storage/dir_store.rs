@@ -1,5 +1,4 @@
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -7,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::models::{Computer, Note, RoomLayout, Student, StudentId, User, UserId};
+use crate::models::{Computer, NoteBook, RoomLayout, Student, User, UserId, WaitingQueue};
 use crate::storage::data::AppData;
 use crate::storage::json::write_bytes_atomic;
 use crate::storage::store::{ClassroomStore, JsonFileStore};
@@ -38,31 +37,29 @@ struct LabFile {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct NotesFile {
-    notes: Vec<Note>,
+    notes: NoteBook,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 struct StateFile {
     schema_version: u32,
-    queue: VecDeque<StudentId>,
+    queue: WaitingQueue,
     current_user: Option<UserId>,
     next_user_id: u64,
     next_student_id: u64,
     next_computer_id: u64,
-    next_note_id: u64,
 }
 
 impl Default for StateFile {
     fn default() -> Self {
         Self {
             schema_version: 1,
-            queue: VecDeque::new(),
+            queue: WaitingQueue::default(),
             current_user: None,
             next_user_id: 0,
             next_student_id: 0,
             next_computer_id: 0,
-            next_note_id: 0,
         }
     }
 }
@@ -85,7 +82,7 @@ fn split(data: &AppData) -> Parts {
             room_layout: data.room_layout.clone(),
         },
         notes: NotesFile {
-            notes: data.notes.clone(),
+            notes: data.notebook.clone(),
         },
         state: StateFile {
             schema_version: data.schema_version,
@@ -94,7 +91,6 @@ fn split(data: &AppData) -> Parts {
             next_user_id: data.next_user_id,
             next_student_id: data.next_student_id,
             next_computer_id: data.next_computer_id,
-            next_note_id: data.next_note_id,
         },
     }
 }
@@ -106,13 +102,12 @@ fn join(parts: Parts) -> AppData {
         students: parts.people.students,
         computers: parts.lab.computers,
         current_user: parts.state.current_user,
-        notes: parts.notes.notes,
+        notebook: parts.notes.notes,
         queue: parts.state.queue,
         room_layout: parts.lab.room_layout,
         next_user_id: parts.state.next_user_id,
         next_student_id: parts.state.next_student_id,
         next_computer_id: parts.state.next_computer_id,
-        next_note_id: parts.state.next_note_id,
     }
 }
 
@@ -215,10 +210,10 @@ impl JsonDirStore {
         for entry in fs::read_dir(root)? {
             let entry = entry?;
 
-            if entry.file_type()?.is_dir() {
-                if let Ok(name) = entry.file_name().into_string() {
-                    names.push(name);
-                }
+            if entry.file_type()?.is_dir()
+                && let Ok(name) = entry.file_name().into_string()
+            {
+                names.push(name);
             }
         }
 
@@ -492,7 +487,7 @@ mod tests {
         assert!(loaded.users.is_empty());
         assert!(loaded.students.is_empty());
         assert!(loaded.computers.is_empty());
-        assert!(loaded.notes.is_empty());
+        assert!(loaded.notebook.is_empty());
         assert!(loaded.queue.is_empty());
         assert!(loaded.room_layout.positions.is_empty());
         assert_eq!(loaded.schema_version, 1);

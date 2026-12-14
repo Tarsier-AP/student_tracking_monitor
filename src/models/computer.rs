@@ -1,7 +1,6 @@
-use std::collections::VecDeque;
 use std::net::IpAddr;
 
-use super::{MAX_TEXT_LEN, PresenceStatus, Student, StudentId};
+use super::{MAX_TEXT_LEN, PresenceStatus, Student, StudentId, WaitingQueue};
 use serde::{Deserialize, Serialize};
 
 id_type!(ComputerId);
@@ -283,7 +282,7 @@ impl Computer {
     pub fn toggle(
         &mut self,
         students: &mut [Student],
-        queue: &mut VecDeque<StudentId>,
+        queue: &mut WaitingQueue,
     ) -> Result<(), String> {
         if self.availability == ComputerAvailability::Online {
             self.take_offline(students, queue)
@@ -296,7 +295,7 @@ impl Computer {
     fn take_offline(
         &mut self,
         students: &mut [Student],
-        queue: &mut VecDeque<StudentId>,
+        queue: &mut WaitingQueue,
     ) -> Result<(), String> {
         for student_id in &self.current_students {
             let index = match students.binary_search_by_key(&student_id.0, |student| student.id.0) {
@@ -319,8 +318,9 @@ impl Computer {
                 .unwrap();
 
             students[index].join_queue();
-            queue.push_front(*student_id);
         }
+
+        queue.push_front_all(self.current_students.iter().copied());
 
         self.current_students.clear();
         self.set_availability(ComputerAvailability::Offline);
@@ -793,14 +793,17 @@ mod tests {
         computer.seat(&mut student).unwrap();
 
         let mut students = [student];
-        let mut queue = VecDeque::new();
+        let mut queue = WaitingQueue::default();
 
         computer.toggle(&mut students, &mut queue).unwrap();
 
         assert_eq!(computer.availability(), ComputerAvailability::Offline);
         assert!(computer.students().is_empty());
         assert_eq!(students[0].presence_status(), PresenceStatus::Waiting);
-        assert_eq!(queue, VecDeque::from([StudentId::new(1)]));
+        assert_eq!(
+            queue.iter().copied().collect::<Vec<_>>(),
+            [StudentId::new(1)]
+        );
     }
 
     #[test]
@@ -847,14 +850,14 @@ mod tests {
         computer.seat(&mut students[0]).unwrap();
         computer.seat(&mut students[1]).unwrap();
 
-        let mut queue = VecDeque::new();
+        let mut queue = WaitingQueue::default();
         computer.toggle(&mut students, &mut queue).unwrap();
 
         assert_eq!(computer.availability(), ComputerAvailability::Offline);
         assert!(computer.students().is_empty());
         assert_eq!(
-            queue,
-            VecDeque::from([StudentId::new(1), StudentId::new(2)])
+            queue.iter().copied().collect::<Vec<_>>(),
+            [StudentId::new(1), StudentId::new(2)]
         );
         assert_eq!(students[0].presence_status(), PresenceStatus::Waiting);
         assert_eq!(students[1].presence_status(), PresenceStatus::Waiting);
@@ -951,22 +954,21 @@ mod tests {
         computer.seat(&mut students[0]).unwrap();
         computer.seat(&mut students[1]).unwrap();
 
-        let mut queue = VecDeque::from([StudentId::new(9)]);
+        let mut queue = WaitingQueue::default();
+        queue.push_back(StudentId::new(9)).unwrap();
+
         computer.toggle(&mut students, &mut queue).unwrap();
 
         assert_eq!(
-            queue,
-            VecDeque::from([StudentId::new(1), StudentId::new(2), StudentId::new(9)])
+            queue.iter().copied().collect::<Vec<_>>(),
+            [StudentId::new(1), StudentId::new(2), StudentId::new(9)]
         );
     }
-    
+
     #[test]
-fn computer_availability_labels_are_correct() {
-    assert_eq!(ComputerAvailability::Online.label(), "в сети");
-    assert_eq!(ComputerAvailability::Offline.label(), "выключен");
-    assert_eq!(
-        ComputerAvailability::Maintenance.label(),
-        "обслуживание"
-    );
-}
+    fn computer_availability_labels_are_correct() {
+        assert_eq!(ComputerAvailability::Online.label(), "в сети");
+        assert_eq!(ComputerAvailability::Offline.label(), "выключен");
+        assert_eq!(ComputerAvailability::Maintenance.label(), "обслуживание");
+    }
 }

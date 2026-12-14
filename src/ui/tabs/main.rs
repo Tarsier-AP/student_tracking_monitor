@@ -406,13 +406,9 @@ impl ClassroomManager {
                 });
             });
             ui.label(
-                RichText::new(format!(
-                    "{} · {}",
-                    view.room,
-                    view.availability.label()
-                ))
-                .size(12.0)
-                .color(palette.muted),
+                RichText::new(format!("{} · {}", view.room, view.availability.label()))
+                    .size(12.0)
+                    .color(palette.muted),
             );
 
             let mut rows = Vec::new();

@@ -1,15 +1,15 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
 use jiff::Timestamp;
 
-use crate::logic::{assignment, layout, queue};
+use crate::logic::{assignment, layout};
 use crate::models::note::MessageId;
 use crate::models::student::{TaskStatus, parse_repositories, parse_task};
 use crate::models::{
-    Computer, ComputerAvailability, ComputerDetails, ComputerId, ComputerPosition, Note,
-    PresenceStatus, Role, RoomLayout, Student, StudentId, User, UserId,
+    Computer, ComputerAvailability, ComputerDetails, ComputerId, ComputerPosition, Note, NoteBook,
+    PresenceStatus, Role, RoomLayout, Student, StudentId, User, UserId, WaitingQueue,
 };
 
 #[derive(Debug, Clone)]
@@ -32,13 +32,13 @@ pub struct AppData {
     pub students: Vec<Student>,
     pub computers: Vec<Computer>,
     pub current_user: Option<UserId>,
-    pub notes: Vec<Note>,
-    pub queue: VecDeque<StudentId>,
+    #[serde(rename = "notes")]
+    pub notebook: NoteBook,
+    pub queue: WaitingQueue,
     pub room_layout: RoomLayout,
     pub next_user_id: u64,
     pub next_student_id: u64,
     pub next_computer_id: u64,
-    pub next_note_id: u64,
 }
 
 fn default_schema_version() -> u32 {
@@ -53,13 +53,12 @@ impl Default for AppData {
             students: Vec::new(),
             computers: Vec::new(),
             current_user: None,
-            notes: Vec::new(),
-            queue: VecDeque::new(),
+            notebook: NoteBook::default(),
+            queue: WaitingQueue::default(),
             room_layout: RoomLayout::default(),
             next_user_id: 0,
             next_student_id: 0,
             next_computer_id: 0,
-            next_note_id: 0,
         }
     }
 }
@@ -68,7 +67,7 @@ impl AppData {
     // MARK: Loading
 
     pub fn finish_load(mut self) -> Result<Self, String> {
-        self.normalize_note_counter();
+        self.notebook.normalize_counter();
         self.validate()?;
         Ok(self)
     }
@@ -103,12 +102,6 @@ impl AppData {
                 .unwrap_or(0),
         ) + 1;
         ComputerId(self.next_computer_id)
-    }
-
-    fn normalize_note_counter(&mut self) {
-        self.next_note_id = self
-            .next_note_id
-            .max(self.notes.last().map_or(0, |note| note.id.0));
     }
 
     // MARK: Layout
@@ -187,13 +180,13 @@ impl AppData {
             }
         }
 
-        for pair in self.notes.windows(2) {
+        for pair in self.notebook.notes().windows(2) {
             if pair[0].id.0 >= pair[1].id.0 {
                 return Err(String::from("Заметки с одинаковым или неправильным id"));
             }
         }
 
-        for note in &self.notes {
+        for note in self.notebook.notes() {
             if !user_ids.contains(&note.sent_by) {
                 return Err(format!("У заметки {} нет автора", note.id.0));
             }
@@ -476,14 +469,14 @@ impl AppData {
             return Err("Студент за компьютером".into());
         }
 
-        queue::enqueue(&mut self.queue, student_id)?;
+        self.queue.push_back(student_id)?;
         self.students[index].join_queue();
 
         Ok(())
     }
 
     pub fn dequeue(&mut self, student_id: StudentId) -> Result<(), String> {
-        if !queue::remove(&mut self.queue, student_id) {
+        if !self.queue.remove(student_id) {
             return Err("Студента нет в очереди".into());
         }
 
@@ -680,12 +673,6 @@ impl AppData {
             .ok()
     }
 
-    fn note_index(&self, id: MessageId) -> Option<usize> {
-        self.notes
-            .binary_search_by_key(&id.0, |note| note.id.0)
-            .ok()
-    }
-
     pub fn add_note(
         &mut self,
         sent_to: UserId,
@@ -710,17 +697,7 @@ impl AppData {
             return Err("Получатель в архиве".into());
         }
 
-        let id = MessageId(
-            self.next_note_id
-                .max(self.notes.last().map_or(0, |note| note.id.0))
-                + 1,
-        );
-        let note = Note::new(id, sent_by, sent_to, message, created_at)?;
-
-        self.next_note_id = id.0;
-        self.notes.push(note);
-
-        Ok(id)
+        self.notebook.add(sent_by, sent_to, message, created_at)
     }
 
     pub fn edit_note(
@@ -729,14 +706,14 @@ impl AppData {
         message: String,
         edited_at: Timestamp,
     ) -> Result<(), String> {
-        let index = self.note_index(id).ok_or("Заметка не найдена")?;
         let current_user = self.current_user.ok_or("Текущий пользователь не выбран")?;
+        let note = self.notebook.get(id).ok_or("Заметка не найдена")?;
 
-        if self.notes[index].sent_by != current_user {
+        if note.sent_by != current_user {
             return Err("Редактировать заметку может только автор".into());
         }
 
-        self.notes[index].edit(message, edited_at)
+        self.notebook.edit(id, message, edited_at)
     }
 
     pub fn can_edit_note(&self, note: &Note) -> bool {
@@ -744,12 +721,7 @@ impl AppData {
     }
 
     pub fn recent_notes(&self, recipient: UserId, limit: usize) -> Vec<&Note> {
-        self.notes
-            .iter()
-            .rev()
-            .filter(|note| note.sent_to == recipient)
-            .take(limit)
-            .collect()
+        self.notebook.recent_for(recipient, limit)
     }
 
     // MARK: Archive
@@ -800,10 +772,11 @@ impl AppData {
         let user_id = student.user_id;
 
         self.students.retain(|student| student.id != id);
-        self.queue.retain(|queue| *queue != id);
+        self.queue.retain(|queued| *queued != id);
 
         let referenced_by_notes = self
-            .notes
+            .notebook
+            .notes()
             .iter()
             .any(|note| note.sent_by == user_id || note.sent_to == user_id);
 
@@ -901,7 +874,7 @@ mod tests {
         data.users.push(user);
         data.students.push(student);
         data.computers.push(computer);
-        data.notes.push(note);
+        data.notebook.push(note);
 
         data.room_layout
             .add_position(ComputerPosition::new(ComputerId::new(5), 3, 4))
@@ -917,7 +890,7 @@ mod tests {
         assert!(data.users.is_empty());
         assert!(data.students.is_empty());
         assert!(data.computers.is_empty());
-        assert!(data.notes.is_empty());
+        assert!(data.notebook.is_empty());
         assert!(data.queue.is_empty());
         assert!(data.room_layout.positions.is_empty());
     }
@@ -945,17 +918,17 @@ mod tests {
     fn app_data_preserves_queue_order() {
         let mut data = AppData::default();
 
-        data.queue.push_back(StudentId(10));
-        data.queue.push_back(StudentId(20));
-        data.queue.push_back(StudentId(30));
+        data.queue.push_back(StudentId(10)).unwrap();
+        data.queue.push_back(StudentId(20)).unwrap();
+        data.queue.push_back(StudentId(30)).unwrap();
 
         let json = serde_json::to_string(&data).unwrap();
 
         let loaded: AppData = serde_json::from_str(&json).unwrap();
 
         assert_eq!(
-            loaded.queue,
-            VecDeque::from([StudentId(10), StudentId(20), StudentId(30),])
+            loaded.queue.iter().copied().collect::<Vec<_>>(),
+            [StudentId(10), StudentId(20), StudentId(30),]
         );
     }
 
@@ -1254,7 +1227,10 @@ mod tests {
         );
         assert!(data.computers[0].students().is_empty());
         assert_eq!(data.students[0].presence_status(), PresenceStatus::Waiting);
-        assert_eq!(data.queue, VecDeque::from([StudentId::new(10)]));
+        assert_eq!(
+            data.queue.iter().copied().collect::<Vec<_>>(),
+            [StudentId::new(10)]
+        );
     }
 
     #[test]
@@ -1588,7 +1564,7 @@ mod tests {
 
         data.unassign(id, now()).unwrap();
         data.dequeue(id).unwrap();
-        data.notes.clear();
+        data.notebook.clear();
 
         data.delete_student(id).unwrap();
 
@@ -1667,15 +1643,15 @@ mod tests {
             .unwrap();
 
         assert_eq!(id, MessageId::new(2));
-        assert_eq!(data.notes.len(), 2);
-        assert_eq!(data.notes[1].sent_by, UserId::new(1));
-        assert_eq!(data.notes[1].sent_to, UserId::new(1));
+        assert_eq!(data.notebook.len(), 2);
+        assert_eq!(data.notebook.notes()[1].sent_by, UserId::new(1));
+        assert_eq!(data.notebook.notes()[1].sent_to, UserId::new(1));
 
         data.edit_note(id, String::from("Изменено"), later())
             .unwrap();
 
-        assert_eq!(data.notes[1].message, "Изменено");
-        assert_eq!(data.notes[1].edited_at, Some(later()));
+        assert_eq!(data.notebook.notes()[1].message, "Изменено");
+        assert_eq!(data.notebook.notes()[1].edited_at, Some(later()));
     }
 
     #[test]
@@ -1688,7 +1664,7 @@ mod tests {
             data.edit_note(MessageId::new(1), String::from("Чужое"), later())
                 .is_err()
         );
-        assert_eq!(data.notes[0].message, "Проверить задание");
+        assert_eq!(data.notebook.notes()[0].message, "Проверить задание");
     }
 
     #[test]
@@ -1754,15 +1730,15 @@ mod tests {
     fn failed_note_add_does_not_burn_id() {
         let mut data = sample_data();
         data.set_current_user(UserId::new(1)).unwrap();
-        let before = data.next_note_id;
+        let before = data.notebook.next_id();
 
         assert!(
             data.add_note(UserId::new(1), String::new(), later())
                 .is_err()
         );
 
-        assert_eq!(data.next_note_id, before);
-        assert_eq!(data.notes.len(), 1);
+        assert_eq!(data.notebook.next_id(), before);
+        assert_eq!(data.notebook.len(), 1);
 
         let id = data
             .add_note(UserId::new(1), String::from("Текст"), later())
@@ -1806,17 +1782,17 @@ mod tests {
         value.as_object_mut().unwrap().remove("next_note_id");
         let mut data: AppData = serde_json::from_value(value).unwrap();
 
-        assert_eq!(data.next_note_id, 0);
+        assert_eq!(data.notebook.next_id(), 0);
 
-        data.normalize_note_counter();
+        data.notebook.normalize_counter();
 
-        assert_eq!(data.next_note_id, 1);
+        assert_eq!(data.notebook.next_id(), 1);
     }
 
     #[test]
     fn validation_rejects_unsorted_or_duplicate_note_ids() {
         let mut data = sample_data();
-        data.notes.push(
+        data.notebook.push(
             Note::new(
                 MessageId::new(1),
                 UserId::new(1),
@@ -1828,8 +1804,8 @@ mod tests {
         );
         assert!(data.validate().is_err());
 
-        data.notes.pop();
-        data.notes.push(
+        data.notebook.pop();
+        data.notebook.push(
             Note::new(
                 MessageId::new(0),
                 UserId::new(1),
@@ -1839,13 +1815,13 @@ mod tests {
             )
             .unwrap(),
         );
-        assert!(data.validate().is_err());
+        assert!(data.validate().is_err())
     }
 
     #[test]
     fn note_lookup_finds_first_last_and_missing() {
         let mut data = sample_data();
-        data.notes.push(
+        data.notebook.push(
             Note::new(
                 MessageId::new(2),
                 UserId::new(1),
@@ -1856,9 +1832,9 @@ mod tests {
             .unwrap(),
         );
 
-        assert_eq!(data.note_index(MessageId::new(1)), Some(0));
-        assert_eq!(data.note_index(MessageId::new(2)), Some(1));
-        assert_eq!(data.note_index(MessageId::new(99)), None);
+        assert!(data.notebook.get(MessageId::new(1)).is_some());
+        assert!(data.notebook.get(MessageId::new(2)).is_some());
+        assert!(data.notebook.get(MessageId::new(99)).is_none());
     }
 
     #[test]
@@ -1866,7 +1842,7 @@ mod tests {
         let mut data = sample_data();
 
         for id in 2..=60 {
-            data.notes.push(
+            data.notebook.push(
                 Note::new(
                     MessageId::new(id),
                     UserId::new(1),
@@ -1896,7 +1872,7 @@ mod tests {
 
         assert!(data.students.is_empty());
         assert_eq!(data.users.len(), 1);
-        assert_eq!(data.notes.len(), 1);
+        assert_eq!(data.notebook.len(), 1);
     }
 
     #[test]
