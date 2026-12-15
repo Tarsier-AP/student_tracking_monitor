@@ -1,3 +1,4 @@
+use crate::i18n::trf;
 use crate::storage::data::AppData;
 use crate::storage::store::ClassroomStore;
 
@@ -58,7 +59,7 @@ impl Session {
 
         if let Err(error) = self.data.validate() {
             self.data = self.last_good.clone();
-            return Err(format!("Изменения отменены: {error}"));
+            return Err(trf("Изменения отменены: {0}", &[&error]));
         }
 
         self.last_good = self.data.clone();

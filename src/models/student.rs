@@ -4,6 +4,8 @@ use url::Url;
 
 use super::UserId;
 
+use crate::i18n::{tr, trf};
+
 id_type!(StudentId);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -23,9 +25,9 @@ pub enum TaskStatus {
 impl PresenceStatus {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Absent => "нет",
-            Self::Waiting => "в очереди",
-            Self::AtComputer => "за компьютером",
+            Self::Absent => tr("нет"),
+            Self::Waiting => tr("в очереди"),
+            Self::AtComputer => tr("за компьютером"),
         }
     }
 }
@@ -33,9 +35,9 @@ impl PresenceStatus {
 impl TaskStatus {
     pub fn label(self) -> &'static str {
         match self {
-            Self::NotStarted => "не начато",
-            Self::InProgress => "в работе",
-            Self::Done => "готово",
+            Self::NotStarted => tr("не начато"),
+            Self::InProgress => tr("в работе"),
+            Self::Done => tr("готово"),
         }
     }
 }
@@ -80,11 +82,11 @@ impl Student {
         repositories: Vec<Url>,
     ) -> Result<Self, String> {
         if group.trim().is_empty() {
-            return Err(String::from("Группа отсутствует. Попробуйте ещё раз"));
+            return Err(tr("Группа отсутствует. Попробуйте ещё раз").to_owned());
         }
 
         if Self::has_duplicates(&repositories) {
-            return Err(String::from("Список содержит повторяющиеся репозитории"));
+            return Err(tr("Список содержит повторяющиеся репозитории").to_owned());
         }
 
         Ok(Self {
@@ -102,7 +104,7 @@ impl Student {
 
     pub fn set_group(&mut self, group: String) -> Result<(), String> {
         if group.trim().is_empty() {
-            return Err(String::from("Группа отсутствует. Попробуйте ещё раз"));
+            return Err(tr("Группа отсутствует. Попробуйте ещё раз").to_owned());
         }
         self.group = group;
 
@@ -131,7 +133,7 @@ impl Student {
 
     pub fn set_task(&mut self, task: Task) -> Result<(), String> {
         if task.title.trim().is_empty() {
-            return Err(String::from("Название задания не может быть пустым"));
+            return Err(tr("Название задания не может быть пустым").to_owned());
         }
 
         self.task = Some(task);
@@ -144,7 +146,7 @@ impl Student {
 
     pub fn set_repositories(&mut self, repositories: Vec<Url>) -> Result<(), String> {
         if Self::has_duplicates(&repositories) {
-            return Err(String::from("Список содержит повторяющиеся репозитории"));
+            return Err(tr("Список содержит повторяющиеся репозитории").to_owned());
         }
 
         self.repositories = repositories;
@@ -194,7 +196,7 @@ pub fn parse_task(
     }
 
     if title.is_empty() {
-        return Err(String::from("Название задания не может быть пустым"));
+        return Err(tr("Название задания не может быть пустым").to_owned());
     }
 
     let deadline = if deadline_text.is_empty() {
@@ -202,17 +204,17 @@ pub fn parse_task(
     } else {
         Some(
             Date::strptime("%Y-%m-%d", deadline_text)
-                .map_err(|_| String::from("Неверная дата дедлайна"))?,
+                .map_err(|_| tr("Неверная дата дедлайна").to_owned())?,
         )
     };
 
     let redmine_url = if url_text.is_empty() {
         None
     } else {
-        let url = Url::parse(url_text).map_err(|_| String::from("Неверная ссылка"))?;
+        let url = Url::parse(url_text).map_err(|_| tr("Неверная ссылка").to_owned())?;
 
         if !matches!(url.scheme(), "http" | "https") {
-            return Err(String::from("Ссылка должна быть http или https"));
+            return Err(tr("Ссылка должна быть http или https").to_owned());
         }
 
         Some(url)
@@ -240,21 +242,21 @@ pub fn parse_repositories(text: &str) -> Result<Vec<Url>, String> {
         }
 
         if line.chars().count() > MAX_LINE_LEN {
-            return Err(format!("Слишком длинная ссылка: {line}"));
+            return Err(trf("Слишком длинная ссылка: {0}", &[line]));
         }
 
         if repositories.len() >= MAX_REPOSITORIES {
-            return Err(String::from("Слишком много репозиториев"));
+            return Err(tr("Слишком много репозиториев").to_owned());
         }
 
-        let repository = Url::parse(line).map_err(|_| format!("Неверная ссылка: {line}"))?;
+        let repository = Url::parse(line).map_err(|_| trf("Неверная ссылка: {0}", &[line]))?;
 
         if !matches!(repository.scheme(), "http" | "https" | "ssh" | "git") {
-            return Err(format!("Недопустимая схема ссылки: {line}"));
+            return Err(trf("Недопустимая схема ссылки: {0}", &[line]));
         }
 
         if repositories.contains(&repository) {
-            return Err(String::from("Список содержит повторяющиеся репозитории"));
+            return Err(tr("Список содержит повторяющиеся репозитории").to_owned());
         }
 
         repositories.push(repository);

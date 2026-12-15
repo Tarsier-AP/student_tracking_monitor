@@ -1,10 +1,11 @@
 use eframe::egui;
 use eframe::egui::{
-    Align, Align2, Color32, CursorIcon, FontId, Frame, Id, Label, Layout, Margin, Response,
-    RichText, Sense, Shadow, Stroke, StrokeKind, Theme, Ui, Vec2,
+    Align, Align2, Color32, CursorIcon, FontId, Frame, Id, Label, Layout, Margin, Pos2, Response,
+    RichText, Role, Sense, Shadow, Shape, Stroke, StrokeKind, Theme, Ui, Vec2, WidgetInfo,
 };
 
 use super::theme::{Palette, palette};
+use crate::i18n::tr;
 use crate::models::{ComputerAvailability, PresenceStatus};
 
 pub(crate) fn computer_led(
@@ -48,6 +49,76 @@ pub(crate) enum ButtonKind {
     Secondary,
     Quiet,
     Danger,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Icon {
+    Sun,
+    Moon,
+    Contrast,
+}
+
+pub(crate) fn icon_button(ui: &mut Ui, icon: Icon, tooltip: &str) -> Response {
+    let palette = palette(ui.ctx());
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
+    let hovered = response.hovered();
+    let bg = if hovered {
+        palette.raised
+    } else {
+        palette.card
+    };
+    let color = if hovered {
+        palette.text
+    } else {
+        palette.secondary
+    };
+    let center = rect.center();
+    let painter = ui.painter();
+
+    if hovered {
+        painter.rect_filled(rect, 8.0, bg);
+    }
+    if response.has_focus() {
+        painter.rect_stroke(
+            rect,
+            8.0,
+            Stroke::new(1.0, palette.accent),
+            StrokeKind::Inside,
+        );
+    }
+
+    match icon {
+        Icon::Sun => {
+            painter.circle_filled(center, 3.5, color);
+            for i in 0..8 {
+                let direction = Vec2::angled(i as f32 * std::f32::consts::TAU / 8.0);
+                painter.line_segment(
+                    [center + direction * 6.0, center + direction * 9.0],
+                    Stroke::new(1.5, color),
+                );
+            }
+        }
+        Icon::Moon => {
+            painter.circle_filled(center, 7.0, color);
+            painter.circle_filled(center + Vec2::new(3.5, -2.5), 6.5, bg);
+        }
+        Icon::Contrast => {
+            painter.circle_stroke(center, 7.0, Stroke::new(1.5, color));
+            let half: Vec<Pos2> = (0..=24)
+                .map(|i| {
+                    let angle =
+                        std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 24.0;
+                    center + Vec2::angled(angle) * 7.0
+                })
+                .collect();
+            painter.add(Shape::convex_polygon(half, color, Stroke::NONE));
+        }
+    }
+
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, tooltip));
+    response
+        .on_hover_text(tooltip)
+        .on_hover_cursor(CursorIcon::PointingHand)
 }
 
 #[derive(Default)]
@@ -433,7 +504,7 @@ pub(crate) fn form_footer(
 
     ui.add_space(16.0);
     ui.horizontal(|ui| {
-        if button(ui, "Отмена", ButtonKind::Quiet, true).clicked() {
+        if button(ui, tr("Отмена"), ButtonKind::Quiet, true).clicked() {
             action.cancel = true;
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

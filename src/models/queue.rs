@@ -3,6 +3,7 @@ use std::collections::VecDeque;
 use serde::{Deserialize, Serialize};
 
 use super::StudentId;
+use crate::i18n::tr;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(transparent)]
@@ -31,7 +32,7 @@ impl WaitingQueue {
 
     pub fn push_back(&mut self, student_id: StudentId) -> Result<(), String> {
         if self.contains(student_id) {
-            return Err(String::from("Студент уже в очереди"));
+            return Err(tr("Студент уже в очереди").to_owned());
         }
         self.0.push_back(student_id);
         Ok(())

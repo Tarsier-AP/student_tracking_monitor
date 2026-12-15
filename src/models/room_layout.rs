@@ -3,6 +3,8 @@ use std::collections::HashSet;
 use super::ComputerId;
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::tr;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ComputerPosition {
     pub computer_id: ComputerId,
@@ -44,11 +46,11 @@ impl RoomLayout {
 
         for position in positions {
             if !ids.insert(position.computer_id) {
-                return Err(String::from("Расположение этого компьютера уже существует"));
+                return Err(tr("Расположение этого компьютера уже существует").to_owned());
             }
 
             if !cells.insert((position.grid_x, position.grid_y)) {
-                return Err(String::from("Эта клетка уже занята другим компьютером"));
+                return Err(tr("Эта клетка уже занята другим компьютером").to_owned());
             }
 
             added.push(position);
@@ -68,7 +70,7 @@ impl RoomLayout {
             .positions
             .iter()
             .position(|position| position.computer_id == computer_id)
-            .ok_or("Расположение этого компьютера не найдено")?;
+            .ok_or(tr("Расположение этого компьютера не найдено"))?;
 
         if self.positions[index].grid_x == grid_x && self.positions[index].grid_y == grid_y {
             return Ok(());
@@ -79,7 +81,7 @@ impl RoomLayout {
             .iter()
             .any(|position| position.grid_x == grid_x && position.grid_y == grid_y)
         {
-            return Err(String::from("Эта клетка уже занята другим компьютером"));
+            return Err(tr("Эта клетка уже занята другим компьютером").to_owned());
         }
 
         self.positions[index].grid_x = grid_x;

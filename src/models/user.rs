@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::tr;
 id_type!(UserId);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -23,7 +24,7 @@ pub struct User {
 impl User {
     pub fn new(id: UserId, full_name: String, role: Role) -> Result<Self, String> {
         if full_name.trim().is_empty() {
-            return Err(String::from("ФИО отсутствует. Попробуйте ещё раз"));
+            return Err(tr("ФИО отсутствует. Попробуйте ещё раз").to_owned());
         }
 
         Ok(Self {
@@ -45,7 +46,7 @@ impl User {
         }
 
         if email.chars().count() > 254 {
-            return Err("Адрес электронной почты слишком длинный".into());
+            return Err(tr("Адрес электронной почты слишком длинный").into());
         }
 
         let mut parts = email.split('@');
@@ -53,7 +54,7 @@ impl User {
         let domain = parts.next().unwrap_or_default();
 
         if local.is_empty() || domain.is_empty() || parts.next().is_some() {
-            return Err("Неверный адрес электронной почты".into());
+            return Err(tr("Неверный адрес электронной почты").into());
         }
 
         self.email = Some(email.to_owned());
@@ -69,14 +70,14 @@ impl User {
         }
 
         if phone.chars().count() > 32 {
-            return Err("Номер телефона слишком длинный".into());
+            return Err(tr("Номер телефона слишком длинный").into());
         }
 
         if !phone
             .chars()
             .all(|c| c.is_ascii_digit() || matches!(c, ' ' | '+' | '-' | '(' | ')'))
         {
-            return Err("Неверный номер телефона".into());
+            return Err(tr("Неверный номер телефона").into());
         }
 
         self.phone = Some(phone.to_owned());
@@ -85,7 +86,7 @@ impl User {
 
     pub fn set_full_name(&mut self, full_name: String) -> Result<(), String> {
         if full_name.trim().is_empty() {
-            return Err(String::from("ФИО отсутствует. Попробуйте ещё раз"));
+            return Err(tr("ФИО отсутствует. Попробуйте ещё раз").to_owned());
         }
 
         self.full_name = full_name;
@@ -230,7 +231,7 @@ mod tests {
 
         assert!(user.is_err());
 
-        assert_eq!(user.unwrap_err(), "ФИО отсутствует. Попробуйте ещё раз")
+        assert_eq!(user.unwrap_err(), tr("ФИО отсутствует. Попробуйте ещё раз"));
     }
 
     #[test]
@@ -239,7 +240,7 @@ mod tests {
 
         assert!(user.is_err());
 
-        assert_eq!(user.unwrap_err(), "ФИО отсутствует. Попробуйте ещё раз")
+        assert_eq!(user.unwrap_err(), tr("ФИО отсутствует. Попробуйте ещё раз"));
     }
 
     #[test]

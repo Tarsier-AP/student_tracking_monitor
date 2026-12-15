@@ -1,0 +1,252 @@
+use std::collections::HashMap;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Lang {
+    #[default]
+    Ru,
+    En,
+}
+
+impl Lang {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Ru => "ru",
+            Self::En => "en",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<Self> {
+        match code {
+            "ru" => Some(Self::Ru),
+            "en" => Some(Self::En),
+            _ => None,
+        }
+    }
+
+    const fn as_u8(self) -> u8 {
+        match self {
+            Self::Ru => 0,
+            Self::En => 1,
+        }
+    }
+
+    fn from_u8(value: u8) -> Self {
+        match value {
+            1 => Self::En,
+            _ => Self::Ru,
+        }
+    }
+}
+
+static LANGUAGE: AtomicU8 = AtomicU8::new(Lang::Ru.as_u8());
+
+pub fn set_language(lang: Lang) {
+    LANGUAGE.store(lang.as_u8(), Ordering::Relaxed);
+}
+
+pub fn language() -> Lang {
+    Lang::from_u8(LANGUAGE.load(Ordering::Relaxed))
+}
+
+struct Catalog {
+    ru: HashMap<&'static str, &'static str>,
+    en: HashMap<&'static str, &'static str>,
+}
+
+static CATALOG: OnceLock<Catalog> = OnceLock::new();
+
+fn catalog() -> &'static Catalog {
+    CATALOG.get_or_init(|| Catalog {
+        ru: parse(include_str!("locales/ru.json")),
+        en: parse(include_str!("locales/en.json")),
+    })
+}
+
+fn parse(source: &str) -> HashMap<&'static str, &'static str> {
+    let entries: HashMap<String, String> =
+        serde_json::from_str(source).expect("locale catalog must be a flat JSON object");
+
+    entries
+        .into_iter()
+        .map(|(key, text)| {
+            let key: &'static str = Box::leak(key.into_boxed_str());
+            let text: &'static str = Box::leak(text.into_boxed_str());
+
+            (key, text)
+        })
+        .collect()
+}
+
+fn lookup(lang: Lang, key: &str) -> Option<&'static str> {
+    let catalog = catalog();
+    let table = match lang {
+        Lang::Ru => &catalog.ru,
+        Lang::En => &catalog.en,
+    };
+
+    table
+        .get(key)
+        .copied()
+        .or_else(|| catalog.ru.get(key).copied())
+}
+
+pub fn tr(key: &str) -> &'static str {
+    lookup(language(), key).unwrap_or_else(|| Box::leak(key.to_owned().into_boxed_str()))
+}
+
+pub fn trf(key: &str, args: &[&str]) -> String {
+    let mut text = tr(key).to_owned();
+
+    for (index, arg) in args.iter().enumerate() {
+        text = text.replace(&format!("{{{index}}}"), arg);
+    }
+
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+    use std::ffi::OsStr;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    fn placeholders(text: &str) -> BTreeSet<usize> {
+        let mut found = BTreeSet::new();
+        let mut rest = text;
+
+        while let Some(open) = rest.find('{') {
+            rest = &rest[open + 1..];
+
+            let Some(close) = rest.find('}') else {
+                break;
+            };
+
+            if let Ok(index) = rest[..close].parse::<usize>() {
+                found.insert(index);
+            }
+
+            rest = &rest[close + 1..];
+        }
+
+        found
+    }
+
+    fn rust_files(dir: &Path, files: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(dir).expect("read src directory") {
+            let path = entry.expect("read src entry").path();
+
+            if path.is_dir() {
+                rust_files(&path, files);
+            } else if path.extension() == Some(OsStr::new("rs")) {
+                files.push(path);
+            }
+        }
+    }
+
+    fn keys_in_source(source: &str) -> BTreeSet<String> {
+        let mut keys = BTreeSet::new();
+
+        for prefix in ["tr(", "trf("] {
+            let mut search = 0;
+
+            while let Some(offset) = source[search..].find(prefix) {
+                let index = search + offset;
+                let before = index
+                    .checked_sub(1)
+                    .and_then(|byte| source.as_bytes().get(byte))
+                    .copied();
+                let boundary = before.is_none_or(|byte| {
+                    !byte.is_ascii_alphanumeric() && byte != b'_' && byte != b'"'
+                });
+
+                if boundary {
+                    let rest = &source[index + prefix.len()..];
+                    let trimmed = rest.trim_start();
+
+                    if let Some(after_quote) = trimmed.strip_prefix('"')
+                        && let Some(end) = after_quote.find('"')
+                    {
+                        keys.insert(after_quote[..end].to_owned());
+                    }
+                }
+
+                search = index + prefix.len();
+            }
+        }
+
+        keys
+    }
+
+    fn used_keys() -> BTreeSet<String> {
+        let mut files = Vec::new();
+        rust_files(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut files,
+        );
+
+        files
+            .into_iter()
+            .flat_map(|path| {
+                let source = fs::read_to_string(path).expect("read source file");
+
+                keys_in_source(&source)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn catalogs_have_the_same_keys() {
+        let catalog = catalog();
+        let ru: BTreeSet<_> = catalog.ru.keys().copied().collect();
+        let en: BTreeSet<_> = catalog.en.keys().copied().collect();
+
+        assert_eq!(ru, en);
+    }
+
+    #[test]
+    fn placeholders_match_per_key() {
+        let catalog = catalog();
+
+        for (key, ru) in &catalog.ru {
+            let en = catalog.en.get(key).expect("en catalog must have the key");
+
+            assert_eq!(placeholders(ru), placeholders(en), "key {key}");
+        }
+    }
+
+    #[test]
+    fn used_keys_exist_in_both_catalogs() {
+        let catalog = catalog();
+
+        for key in used_keys() {
+            assert!(
+                catalog.ru.contains_key(key.as_str()),
+                "missing ru translation for {key}"
+            );
+            assert!(
+                catalog.en.contains_key(key.as_str()),
+                "missing en translation for {key}"
+            );
+        }
+    }
+
+    #[test]
+    fn catalog_keys_are_all_used() {
+        let used = used_keys();
+
+        for key in catalog().ru.keys() {
+            assert!(used.contains(*key), "unused translation key {key}");
+        }
+    }
+
+    #[test]
+    fn unknown_key_returns_the_key() {
+        let key = "missing.key";
+
+        assert_eq!(tr(key), key);
+    }
+}

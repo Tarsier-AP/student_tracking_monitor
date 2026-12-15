@@ -6,6 +6,7 @@ use eframe::egui::{
 };
 use jiff::Timestamp;
 
+use crate::i18n::{tr, trf};
 use crate::models::{Computer, ComputerAvailability, ComputerId, Student, StudentId};
 use crate::ui::ClassroomManager;
 use crate::ui::theme::{Palette, palette};
@@ -45,9 +46,9 @@ impl ComputerState {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Free => "свободен",
-            Self::Partial => "есть места",
-            Self::Full => "занят",
+            Self::Free => tr("свободен"),
+            Self::Partial => tr("есть места"),
+            Self::Full => tr("занят"),
             Self::Offline => ComputerAvailability::Offline.label(),
             Self::Maintenance => ComputerAvailability::Maintenance.label(),
         }
@@ -112,7 +113,6 @@ impl<'a> MapView<'a> {
         self.cells.get(&(grid_x, grid_y)).copied()
     }
 
-    /// Вызывается только для наведённой клетки, поэтому `format!` не стоит ничего в покое.
     fn draw_tooltip(&self, ui: &mut egui::Ui, computer: &Computer) {
         let state = ComputerState::of(computer);
         let mut text = format!(
@@ -125,7 +125,8 @@ impl<'a> MapView<'a> {
         );
 
         if let Some(code) = &computer.inventory_code {
-            text.push_str(&format!("\nинв. {code}"));
+            text.push('\n');
+            text.push_str(&trf("инв. {0}", &[code]));
         }
 
         if let Some(mac) = &computer.mac {
@@ -149,7 +150,10 @@ impl<'a> MapView<'a> {
                     task.title,
                     task.status.label()
                 )),
-                None => text.push_str(&format!("\n{name} — без задания")),
+                None => {
+                    text.push('\n');
+                    text.push_str(&trf("{0} — без задания", &[name]));
+                }
             }
         }
 
@@ -207,9 +211,13 @@ impl ClassroomManager {
             .filter(|computer| !computer.is_archived())
             .count();
 
-        ui.label(RichText::new("Карта класса").size(18.0).color(palette.text));
         ui.label(
-            RichText::new("Перетащите плитку, чтобы переместить компьютер")
+            RichText::new(tr("Карта класса"))
+                .size(18.0)
+                .color(palette.text),
+        );
+        ui.label(
+            RichText::new(tr("Перетащите плитку, чтобы переместить компьютер"))
                 .size(12.0)
                 .color(palette.muted),
         );
@@ -218,8 +226,8 @@ impl ClassroomManager {
         if active == 0 {
             widgets::empty_state(
                 ui,
-                "Карта пуста",
-                "Добавьте компьютер на вкладке «Компьютеры»",
+                tr("Карта пуста"),
+                tr("Добавьте компьютер на вкладке «Компьютеры»"),
             );
             return;
         }
@@ -238,7 +246,7 @@ impl ClassroomManager {
             let result = self
                 .session
                 .change(|data| data.lab.move_position(computer_id, grid_x, grid_y));
-            self.report(result, "Компьютер перемещён");
+            self.report(result, tr("Компьютер перемещён"));
         }
 
         ui.add_space(18.0);
@@ -282,7 +290,7 @@ impl ClassroomManager {
                 .collect();
 
             let preview = if names.is_empty() {
-                "никого".to_owned()
+                tr("никого").to_owned()
             } else {
                 names.join(", ")
             };
@@ -290,15 +298,16 @@ impl ClassroomManager {
             (queue_len, preview)
         };
 
-        ui.label(RichText::new("Сводка").size(13.0).color(palette.muted));
+        ui.label(RichText::new(tr("Сводка")).size(13.0).color(palette.muted));
+        let free_seats = total_seats.saturating_sub(occupied).to_string();
         ui.add_space(8.0);
 
         widgets::stat_card(
             ui,
             ui.available_width(),
-            "Занятые места",
+            tr("Занятые места"),
             &format!("{occupied}/{total_seats}"),
-            &format!("свободно {}", total_seats.saturating_sub(occupied)),
+            &trf("свободно {0}", &[&free_seats]),
             Some(if total_seats == 0 {
                 0.0
             } else {
@@ -310,19 +319,21 @@ impl ClassroomManager {
         widgets::stat_card(
             ui,
             ui.available_width(),
-            "Очередь",
+            tr("Очередь"),
             &queue_len.to_string(),
             &preview,
             None,
         );
+        let off = offline.to_string();
+        let maint = maintenance.to_string();
         ui.add_space(10.0);
 
         widgets::stat_card(
             ui,
             ui.available_width(),
-            "Недоступно",
+            tr("Недоступно"),
             &(offline + maintenance).to_string(),
-            &format!("{offline} выключено · {maintenance} на обслуживании"),
+            &trf("{0} выключено · {1} на обслуживании", &[&off, &maint]),
             None,
         );
 
@@ -333,7 +344,7 @@ impl ClassroomManager {
     fn draw_selected_card(&mut self, ui: &mut egui::Ui) {
         let palette = palette(ui.ctx());
         ui.label(
-            RichText::new("Выбранный компьютер")
+            RichText::new(tr("Выбранный компьютер"))
                 .size(13.0)
                 .color(palette.muted),
         );
@@ -343,12 +354,12 @@ impl ClassroomManager {
             card_frame(palette).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(
-                    RichText::new("Компьютер не выбран")
+                    RichText::new(tr("Компьютер не выбран"))
                         .size(13.0)
                         .color(palette.secondary),
                 );
                 ui.label(
-                    RichText::new("Нажмите на плитку на карте")
+                    RichText::new(tr("Нажмите на плитку на карте"))
                         .size(12.0)
                         .color(palette.muted),
                 );
@@ -421,7 +432,7 @@ impl ClassroomManager {
                 .as_deref()
                 .filter(|code| !code.trim().is_empty())
             {
-                rows.push(("Инвентарный код", code.to_owned()));
+                rows.push((tr("Инвентарный код"), code.to_owned()));
             }
             if let Some(mac) = view.mac.as_deref().filter(|mac| !mac.trim().is_empty()) {
                 rows.push(("MAC", mac.to_owned()));
@@ -450,9 +461,9 @@ impl ClassroomManager {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let toggle = if view.availability == ComputerAvailability::Online {
-                    "Выключить"
+                    tr("Выключить")
                 } else {
-                    "Включить"
+                    tr("Включить")
                 };
 
                 if widgets::small_button(ui, toggle, ButtonKind::Secondary, true).clicked() {
@@ -463,11 +474,11 @@ impl ClassroomManager {
                         let result = self
                             .session
                             .change(|data| data.toggle_computer(computer_id, Timestamp::now()));
-                        self.report(result, "Состояние компьютера изменено");
+                        self.report(result, tr("Состояние компьютера изменено"));
                     }
                 }
 
-                if widgets::small_button(ui, "Изменить", ButtonKind::Quiet, true).clicked()
+                if widgets::small_button(ui, tr("Изменить"), ButtonKind::Quiet, true).clicked()
                 {
                     self.start_computer_edit(computer_id);
                 }

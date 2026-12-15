@@ -1,5 +1,7 @@
 use crate::models::{Computer, PresenceStatus, Student, WaitingQueue};
 
+use crate::i18n::tr;
+
 pub fn assign_student(
     student: &mut Student,
     computer: &mut Computer,
@@ -22,11 +24,11 @@ pub fn unassign_student(
     queue: &mut WaitingQueue,
 ) -> Result<(), String> {
     if student.presence_status() == PresenceStatus::Waiting {
-        return Err("Студент уже в очереди".into());
+        return Err(tr("Студент уже в очереди").into());
     }
 
     if !computer.release(student) {
-        return Err("Студент не за этим компьютером".into());
+        return Err(tr("Студент не за этим компьютером").into());
     }
 
     queue.push_back(student.id)?;

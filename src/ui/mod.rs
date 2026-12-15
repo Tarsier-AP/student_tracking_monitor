@@ -3,16 +3,18 @@ pub(crate) mod theme;
 pub(crate) mod widgets;
 
 use jiff::Timestamp;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use eframe::egui::{Align, Layout, Margin, RichText, Stroke, ThemePreference};
+use eframe::egui::{Align, Layout, Margin, RichText, Stroke};
 
+use crate::i18n::{self, tr, trf};
 use crate::models::StudentDetails;
 use crate::models::note::MessageId;
 use crate::models::student::TaskStatus;
 use crate::models::{ComputerDetails, ComputerId, Role, StudentId, UserId};
+use crate::settings::{Settings, ThemeSetting};
 use crate::storage::session::Session;
 use tabs::Tab;
 use theme::palette;
@@ -159,16 +161,17 @@ impl Notifier {
 
 pub struct ClassroomManager {
     session: Session,
+    settings: Settings,
+    data_dir: PathBuf,
     notifier: Notifier,
     tab: Tab,
-    theme: ThemePreference,
     selection: Selection,
     filters: Filters,
     forms: Forms,
 }
 
 impl ClassroomManager {
-    pub fn new(session: Session) -> Self {
+    pub fn new(session: Session, settings: Settings, data_dir: PathBuf) -> Self {
         let first_computer = session
             .data()
             .lab
@@ -179,12 +182,13 @@ impl ClassroomManager {
 
         Self {
             session,
+            settings,
+            data_dir,
             notifier: Notifier {
                 message: notice,
                 ..Notifier::default()
             },
             tab: Tab::default(),
-            theme: ThemePreference::System,
             selection: Selection {
                 selected_computer: first_computer,
                 ..Selection::default()
@@ -270,18 +274,27 @@ impl ClassroomManager {
     }
 
     fn assign_to(&mut self, computer_id: ComputerId) -> Result<(), String> {
-        let student = self.selection.selected_student.ok_or("Студент не выбран")?;
+        let student = self
+            .selection
+            .selected_student
+            .ok_or(tr("Студент не выбран"))?;
         self.session
             .change(|data| data.assign(student, computer_id, Timestamp::now()))
     }
 
     fn enqueue_selected(&mut self) -> Result<(), String> {
-        let student = self.selection.selected_student.ok_or("Студент не выбран")?;
+        let student = self
+            .selection
+            .selected_student
+            .ok_or(tr("Студент не выбран"))?;
         self.session.change(|data| data.enqueue(student))
     }
 
     fn unassign_selected(&mut self) -> Result<(), String> {
-        let student = self.selection.selected_student.ok_or("Студент не выбран")?;
+        let student = self
+            .selection
+            .selected_student
+            .ok_or(tr("Студент не выбран"))?;
         self.session
             .change(|data| data.unassign(student, Timestamp::now()))
     }
@@ -296,7 +309,10 @@ impl ClassroomManager {
     }
 
     fn dequeue_selected(&mut self) -> Result<(), String> {
-        let student = self.selection.selected_student.ok_or("Студент не выбран")?;
+        let student = self
+            .selection
+            .selected_student
+            .ok_or(tr("Студент не выбран"))?;
         self.session.change(|data| data.dequeue(student))
     }
 
@@ -414,10 +430,10 @@ impl ClassroomManager {
                     ui.add_space(26.0);
 
                     for (tab, label) in [
-                        (Tab::Main, "Главное"),
-                        (Tab::Students, "Студенты"),
-                        (Tab::Queue, "Очередь"),
-                        (Tab::Computers, "Компьютеры"),
+                        (Tab::Main, tr("Главное")),
+                        (Tab::Students, tr("Студенты")),
+                        (Tab::Queue, tr("Очередь")),
+                        (Tab::Computers, tr("Компьютеры")),
                     ] {
                         if widgets::tab_button(ui, self.tab == tab, label).clicked() {
                             self.tab = tab;
@@ -425,22 +441,58 @@ impl ClassroomManager {
                     }
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let (label, next) = match self.theme {
-                            ThemePreference::System => ("Тема: авто", ThemePreference::Dark),
-                            ThemePreference::Dark => ("Тема: тёмная", ThemePreference::Light),
-                            ThemePreference::Light => ("Тема: светлая", ThemePreference::System),
+                        let (icon, label, next) = match self.settings.theme {
+                            ThemeSetting::System => (
+                                widgets::Icon::Contrast,
+                                tr("Тема: авто"),
+                                ThemeSetting::Dark,
+                            ),
+                            ThemeSetting::Dark => {
+                                (widgets::Icon::Moon, tr("Тема: тёмная"), ThemeSetting::Light)
+                            }
+                            ThemeSetting::Light => (
+                                widgets::Icon::Sun,
+                                tr("Тема: светлая"),
+                                ThemeSetting::System,
+                            ),
                         };
 
-                        if widgets::button(ui, label, ButtonKind::Quiet, true).clicked() {
-                            self.theme = next;
+                        if widgets::icon_button(ui, icon, label).clicked() {
+                            self.settings.theme = next;
                             ui.ctx().set_theme(next);
+                            if let Err(error) = self.settings.save(&self.data_dir) {
+                                self.notifier.set(error, true);
+                            }
+                        }
+
+                        let (code, next) = match i18n::language() {
+                            i18n::Lang::Ru => ("RU", i18n::Lang::En),
+                            i18n::Lang::En => ("EN", i18n::Lang::Ru),
+                        };
+
+                        if widgets::small_button(ui, code, ButtonKind::Quiet, true)
+                            .on_hover_text(tr("Сменить язык"))
+                            .clicked()
+                        {
+                            i18n::set_language(next);
+                            self.settings.language = next.code().to_owned();
+
+                            if let Err(error) = self.settings.save(&self.data_dir) {
+                                self.notifier.set(error, true);
+                            }
+
+                            ui.ctx().request_repaint();
                         }
 
                         ui.add_space(12.0);
                         ui.label(
-                            RichText::new(format!(
-                                "{active_computers} ПК · {active_students} студентов · {} в очереди",
-                                data.queue.len()
+                            RichText::new(trf(
+                                "{0} ПК · {1} студентов · {2} в очереди",
+                                &[
+                                    &active_computers.to_string(),
+                                    &active_students.to_string(),
+                                    &data.queue.len().to_string(),
+                                ],
                             ))
                             .size(12.0)
                             .color(palette.secondary),
@@ -482,9 +534,13 @@ impl ClassroomManager {
                     } else if let Some(error) = self.session.read_only() {
                         widgets::status_line(ui, palette.red, error);
                     } else if self.session.is_dirty() {
-                        widgets::status_line(ui, palette.amber, "Изменения не сохранены на диск");
+                        widgets::status_line(
+                            ui,
+                            palette.amber,
+                            tr("Изменения не сохранены на диск"),
+                        );
                     } else {
-                        widgets::status_line(ui, palette.green, "Готово");
+                        widgets::status_line(ui, palette.green, tr("Готово"));
                     }
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -510,11 +566,11 @@ impl ClassroomManager {
         let read_only = self.session.read_only().map(str::to_owned);
 
         let (color, text) = if let Some(reason) = read_only {
-            (palette.red, format!("Режим только чтения: {reason}"))
+            (palette.red, trf("Режим только чтения: {0}", &[&reason]))
         } else if self.session.is_dirty() {
             (
                 palette.amber,
-                String::from("Изменения не сохранены на диск"),
+                tr("Изменения не сохранены на диск").to_owned(),
             )
         } else {
             return;
@@ -538,11 +594,16 @@ impl ClassroomManager {
 
                     if self.session.is_dirty() {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if widgets::small_button(ui, "Повторить", ButtonKind::Secondary, true)
-                                .clicked()
+                            if widgets::small_button(
+                                ui,
+                                tr("Повторить"),
+                                ButtonKind::Secondary,
+                                true,
+                            )
+                            .clicked()
                             {
                                 let result = self.session.flush();
-                                self.report(result, "Изменения сохранены");
+                                self.report(result, tr("Изменения сохранены"));
                             }
                         });
                     }
@@ -629,21 +690,21 @@ impl ClassroomManager {
     fn create_student_modal(&mut self, ctx: &egui::Context) {
         let palette = palette(ctx);
         let (action, should_close) = widgets::modal(ctx, "create_student", 420.0, |ui| {
-            widgets::modal_title(ui, "Новый студент");
+            widgets::modal_title(ui, tr("Новый студент"));
             ui.add_space(12.0);
-            widgets::field(ui, "ФИО", &mut self.forms.new_student_name);
+            widgets::field(ui, tr("ФИО"), &mut self.forms.new_student_name);
             ui.add_space(8.0);
-            widgets::field(ui, "Группа", &mut self.forms.new_student_group);
+            widgets::field(ui, tr("Группа"), &mut self.forms.new_student_group);
             ui.add_space(2.0);
             ui.label(
-                RichText::new("Студент появится в списке как отсутствующий.")
+                RichText::new(tr("Студент появится в списке как отсутствующий."))
                     .size(12.0)
                     .color(palette.muted),
             );
 
             let can_add = !self.forms.new_student_name.trim().is_empty()
                 && !self.forms.new_student_group.trim().is_empty();
-            widgets::form_footer(ui, "Добавить", ButtonKind::Primary, can_add)
+            widgets::form_footer(ui, tr("Добавить"), ButtonKind::Primary, can_add)
         });
 
         if action.cancel || should_close {
@@ -654,7 +715,7 @@ impl ClassroomManager {
         if action.save {
             let result = self.add_student();
             let saved = result.is_ok();
-            self.report(result, "Студент добавлен");
+            self.report(result, tr("Студент добавлен"));
             if saved {
                 self.forms.create_form = None;
             }
@@ -664,13 +725,13 @@ impl ClassroomManager {
     fn create_user_modal(&mut self, ctx: &egui::Context) {
         let palette = palette(ctx);
         let (action, should_close) = widgets::modal(ctx, "create_user", 380.0, |ui| {
-            widgets::modal_title(ui, "Новый пользователь");
+            widgets::modal_title(ui, tr("Новый пользователь"));
             ui.add_space(12.0);
-            widgets::field(ui, "ФИО", &mut self.forms.new_user_name);
+            widgets::field(ui, tr("ФИО"), &mut self.forms.new_user_name);
             ui.add_space(8.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
-                ui.label(RichText::new("Роль").size(12.0).color(palette.muted));
+                ui.label(RichText::new(tr("Роль")).size(12.0).color(palette.muted));
                 egui::ComboBox::from_id_salt("new_user_role")
                     .width(ui.available_width())
                     .selected_text(role_label(self.forms.new_user_role))
@@ -686,7 +747,7 @@ impl ClassroomManager {
             });
 
             let can_add = !self.forms.new_user_name.trim().is_empty();
-            widgets::form_footer(ui, "Добавить", ButtonKind::Primary, can_add)
+            widgets::form_footer(ui, tr("Добавить"), ButtonKind::Primary, can_add)
         });
 
         if action.cancel || should_close {
@@ -697,7 +758,7 @@ impl ClassroomManager {
         if action.save {
             let result = self.add_user();
             let saved = result.is_ok();
-            self.report(result, "Пользователь добавлен");
+            self.report(result, tr("Пользователь добавлен"));
             if saved {
                 self.forms.create_form = None;
             }
@@ -707,16 +768,16 @@ impl ClassroomManager {
     fn create_computer_modal(&mut self, ctx: &egui::Context) {
         let palette = palette(ctx);
         let (action, should_close) = widgets::modal(ctx, "create_computer", 420.0, |ui| {
-            widgets::modal_title(ui, "Новый компьютер");
+            widgets::modal_title(ui, tr("Новый компьютер"));
             ui.add_space(12.0);
-            widgets::field(ui, "Имя компьютера", &mut self.forms.new_computer_name);
+            widgets::field(ui, tr("Имя компьютера"), &mut self.forms.new_computer_name);
             ui.add_space(8.0);
-            widgets::field(ui, "Номер аудитории", &mut self.forms.new_computer_room);
+            widgets::field(ui, tr("Номер аудитории"), &mut self.forms.new_computer_room);
             ui.add_space(8.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
                 ui.label(
-                    RichText::new("Количество мест")
+                    RichText::new(tr("Количество мест"))
                         .size(12.0)
                         .color(palette.muted),
                 );
@@ -726,7 +787,7 @@ impl ClassroomManager {
             let can_add = !self.forms.new_computer_name.trim().is_empty()
                 && !self.forms.new_computer_room.trim().is_empty()
                 && self.forms.new_computer_seats > 0;
-            widgets::form_footer(ui, "Добавить", ButtonKind::Primary, can_add)
+            widgets::form_footer(ui, tr("Добавить"), ButtonKind::Primary, can_add)
         });
 
         if action.cancel || should_close {
@@ -737,7 +798,7 @@ impl ClassroomManager {
         if action.save {
             let result = self.add_computer();
             let saved = result.is_ok();
-            self.report(result, "Компьютер добавлен");
+            self.report(result, tr("Компьютер добавлен"));
             if saved {
                 self.forms.create_form = None;
             }
@@ -751,21 +812,21 @@ impl ClassroomManager {
         let palette = palette(ctx);
 
         let (action, should_close) = widgets::modal(ctx, "edit_student", 540.0, |ui| {
-            widgets::modal_title(ui, "Редактирование студента");
+            widgets::modal_title(ui, tr("Редактирование студента"));
             ui.add_space(12.0);
-            widgets::field(ui, "ФИО", &mut edit.name);
+            widgets::field(ui, tr("ФИО"), &mut edit.name);
             ui.add_space(8.0);
             ui.columns(2, |cols| {
-                widgets::field(&mut cols[0], "Группа", &mut edit.group);
+                widgets::field(&mut cols[0], tr("Группа"), &mut edit.group);
                 widgets::field(&mut cols[1], "Email", &mut edit.email);
             });
             ui.add_space(8.0);
             ui.columns(2, |cols| {
-                widgets::field(&mut cols[0], "Телефон", &mut edit.phone);
+                widgets::field(&mut cols[0], tr("Телефон"), &mut edit.phone);
                 cols[1].vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 6.0;
                     ui.label(
-                        RichText::new("Статус задания")
+                        RichText::new(tr("Статус задания"))
                             .size(12.0)
                             .color(palette.muted),
                     );
@@ -784,20 +845,24 @@ impl ClassroomManager {
                 });
             });
             ui.add_space(8.0);
-            widgets::field(ui, "Задание", &mut edit.task_title);
+            widgets::field(ui, tr("Задание"), &mut edit.task_title);
             ui.add_space(8.0);
             ui.columns(2, |cols| {
-                widgets::field(&mut cols[0], "Дедлайн, ГГГГ-ММ-ДД", &mut edit.task_deadline);
-                widgets::field(&mut cols[1], "Ссылка на задание", &mut edit.task_url);
+                widgets::field(
+                    &mut cols[0],
+                    tr("Дедлайн, ГГГГ-ММ-ДД"),
+                    &mut edit.task_deadline,
+                );
+                widgets::field(&mut cols[1], tr("Ссылка на задание"), &mut edit.task_url);
             });
             ui.add_space(8.0);
             widgets::field_multiline(
                 ui,
-                "Репозитории, по одному в строке",
+                tr("Репозитории, по одному в строке"),
                 &mut edit.repositories,
                 3,
             );
-            widgets::form_footer(ui, "Сохранить", ButtonKind::Primary, true)
+            widgets::form_footer(ui, tr("Сохранить"), ButtonKind::Primary, true)
         });
 
         if action.cancel || should_close {
@@ -826,7 +891,7 @@ impl ClassroomManager {
                 self.forms.student_edit = Some(edit);
             }
 
-            self.report(result, "Студент обновлён");
+            self.report(result, tr("Студент обновлён"));
         } else {
             self.forms.student_edit = Some(edit);
         }
@@ -838,28 +903,32 @@ impl ClassroomManager {
         };
 
         let (action, should_close) = widgets::modal(ctx, "edit_computer", 480.0, |ui| {
-            widgets::modal_title(ui, "Редактирование компьютера");
+            widgets::modal_title(ui, tr("Редактирование компьютера"));
             ui.add_space(12.0);
-            widgets::field(ui, "Имя", &mut edit.name);
+            widgets::field(ui, tr("Имя"), &mut edit.name);
             ui.add_space(8.0);
             ui.columns(2, |cols| {
-                widgets::field(&mut cols[0], "Аудитория", &mut edit.room);
+                widgets::field(&mut cols[0], tr("Аудитория"), &mut edit.room);
                 cols[1].vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 6.0;
-                    ui.label(RichText::new("Мест").size(12.0).color(palette(ctx).muted));
+                    ui.label(
+                        RichText::new(tr("Мест"))
+                            .size(12.0)
+                            .color(palette(ctx).muted),
+                    );
                     ui.add(egui::DragValue::new(&mut edit.seats).range(1..=99));
                 });
             });
             ui.add_space(8.0);
-            widgets::field(ui, "Описание", &mut edit.description);
+            widgets::field(ui, tr("Описание"), &mut edit.description);
             ui.add_space(8.0);
-            widgets::field(ui, "Инвентарный код", &mut edit.inventory_code);
+            widgets::field(ui, tr("Инвентарный код"), &mut edit.inventory_code);
             ui.add_space(8.0);
             ui.columns(2, |cols| {
                 widgets::field(&mut cols[0], "MAC", &mut edit.mac);
                 widgets::field(&mut cols[1], "IP", &mut edit.ip);
             });
-            widgets::form_footer(ui, "Сохранить", ButtonKind::Primary, true)
+            widgets::form_footer(ui, tr("Сохранить"), ButtonKind::Primary, true)
         });
 
         if action.cancel || should_close {
@@ -886,7 +955,7 @@ impl ClassroomManager {
                 self.forms.computer_edit = Some(edit);
             }
 
-            self.report(result, "Компьютер обновлён");
+            self.report(result, tr("Компьютер обновлён"));
         } else {
             self.forms.computer_edit = Some(edit);
         }
@@ -898,10 +967,10 @@ impl ClassroomManager {
         };
 
         let (action, should_close) = widgets::modal(ctx, "edit_note", 460.0, |ui| {
-            widgets::modal_title(ui, "Редактирование заметки");
+            widgets::modal_title(ui, tr("Редактирование заметки"));
             ui.add_space(12.0);
-            widgets::field_multiline(ui, "Сообщение", &mut edit.message, 6);
-            widgets::form_footer(ui, "Сохранить", ButtonKind::Primary, true)
+            widgets::field_multiline(ui, tr("Сообщение"), &mut edit.message, 6);
+            widgets::form_footer(ui, tr("Сохранить"), ButtonKind::Primary, true)
         });
 
         if action.cancel || should_close {
@@ -917,7 +986,7 @@ impl ClassroomManager {
                 self.forms.note_edit = Some(edit);
             }
 
-            self.report(result, "Заметка обновлена");
+            self.report(result, tr("Заметка обновлена"));
         } else {
             self.forms.note_edit = Some(edit);
         }
@@ -932,10 +1001,15 @@ impl ClassroomManager {
                     .student_names()
                     .get(&id)
                     .copied()
-                    .unwrap_or("студента")
+                    .unwrap_or_else(|| tr("студента"))
                     .to_owned();
-                let message = format!("{name} будет удалён без возможности восстановления.");
-                ("Удалить студента", message, "Удалить", ButtonKind::Danger)
+                let message = trf("{0} будет удалён без возможности восстановления.", &[&name]);
+                (
+                    tr("Удалить студента"),
+                    message,
+                    tr("Удалить"),
+                    ButtonKind::Danger,
+                )
             }
             DeleteTarget::Computer(id) => {
                 let name = self
@@ -943,9 +1017,14 @@ impl ClassroomManager {
                     .data()
                     .computer(id)
                     .map(|computer| computer.name.clone())
-                    .unwrap_or_else(|| "компьютер".to_owned());
-                let message = format!("{name} будет удалён без возможности восстановления.");
-                ("Удалить компьютер", message, "Удалить", ButtonKind::Danger)
+                    .unwrap_or_else(|| tr("компьютер").to_owned());
+                let message = trf("{0} будет удалён без возможности восстановления.", &[&name]);
+                (
+                    tr("Удалить компьютер"),
+                    message,
+                    tr("Удалить"),
+                    ButtonKind::Danger,
+                )
             }
             DeleteTarget::OfflineComputer(id) => {
                 let seated = self
@@ -953,11 +1032,11 @@ impl ClassroomManager {
                     .data()
                     .computer(id)
                     .map_or(0, |computer| computer.students().len());
-                let message = format!("{seated} студентов вернутся в очередь");
+                let message = trf("{0} студентов вернутся в очередь", &[&seated.to_string()]);
                 (
-                    "Выключить компьютер",
+                    tr("Выключить компьютер"),
                     message,
-                    "Выключить",
+                    tr("Выключить"),
                     ButtonKind::Secondary,
                 )
             }
@@ -983,8 +1062,8 @@ impl ClassroomManager {
                 DeleteTarget::OfflineComputer(id) => data.toggle_computer(id, Timestamp::now()),
             });
             let success = match target {
-                DeleteTarget::OfflineComputer(_) => "Состояние компьютера изменено",
-                DeleteTarget::Student(_) | DeleteTarget::Computer(_) => "Удалено",
+                DeleteTarget::OfflineComputer(_) => tr("Состояние компьютера изменено"),
+                DeleteTarget::Student(_) | DeleteTarget::Computer(_) => tr("Удалено"),
             };
             self.report(result, success);
             self.forms.delete_target = None;
@@ -1035,9 +1114,9 @@ impl eframe::App for ClassroomManager {
 
 fn role_label(role: Role) -> &'static str {
     match role {
-        Role::Admin => "Администратор",
-        Role::Supervisor => "Руководитель",
-        Role::Mentor => "Ментор",
-        Role::Student => "Студент",
+        Role::Admin => tr("Администратор"),
+        Role::Supervisor => tr("Руководитель"),
+        Role::Mentor => tr("Ментор"),
+        Role::Student => tr("Студент"),
     }
 }

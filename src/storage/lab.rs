@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::tr;
 use crate::logic::layout;
 use crate::models::{
     Computer, ComputerAvailability, ComputerDetails, ComputerId, ComputerPosition, RoomLayout,
@@ -125,7 +126,7 @@ impl Lab {
     ) -> Result<(), String> {
         let index = self
             .computer_index(id)
-            .ok_or_else(|| "Компьютер не найден".to_string())?;
+            .ok_or_else(|| tr("Компьютер не найден").to_string())?;
         let was_online = self.computers[index].availability() == ComputerAvailability::Online;
         let seated = if was_online {
             self.computers[index].students().to_vec()
@@ -152,7 +153,7 @@ impl Lab {
         seats: usize,
         details: ComputerDetails,
     ) -> Result<(), String> {
-        let index = self.computer_index(id).ok_or("Компьютер не найден")?;
+        let index = self.computer_index(id).ok_or(tr("Компьютер не найден"))?;
 
         let mut candidate = self.computers[index].clone();
         candidate.update(name, room, seats)?;
@@ -165,10 +166,9 @@ impl Lab {
     // MARK: Archive
 
     pub fn archive_computer(&mut self, id: ComputerId) -> Result<(), String> {
-        let computer = self.computer_mut(id).ok_or("Компьютер не найден")?;
-
+        let computer = self.computer_mut(id).ok_or(tr("Компьютер не найден"))?;
         if !computer.students().is_empty() {
-            return Err("Сначала освободите компьютер".into());
+            return Err(tr("Сначала освободите компьютер").into());
         }
 
         computer.archive();
@@ -177,7 +177,7 @@ impl Lab {
 
     pub fn restore_computer(&mut self, id: ComputerId) -> Result<(), String> {
         self.computer_mut(id)
-            .ok_or("Компьютер не найден")?
+            .ok_or(tr("Компьютер не найден"))?
             .restore();
         Ok(())
     }
@@ -185,10 +185,10 @@ impl Lab {
     // MARK: Deletion
 
     pub fn delete_computer(&mut self, id: ComputerId) -> Result<(), String> {
-        let computer = self.computer(id).ok_or("Компьютер не найден")?;
+        let computer = self.computer(id).ok_or(tr("Компьютер не найден"))?;
 
         if !computer.students().is_empty() {
-            return Err("Сначала освободите компьютер".into());
+            return Err(tr("Сначала освободите компьютер").into());
         }
 
         self.computers.retain(|computer| computer.id != id);

@@ -1,11 +1,13 @@
 use std::cell::{Cell, RefCell};
 use std::fs;
+use std::hash::{DefaultHasher, Hasher};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::trf;
 use crate::models::{Computer, NoteBook, RoomLayout, Student, User, UserId, WaitingQueue};
 use crate::storage::data::AppData;
 use crate::storage::json::write_bytes_atomic;
@@ -117,7 +119,7 @@ fn join(parts: Parts) -> AppData {
 
 pub struct JsonDirStore {
     dir: PathBuf,
-    written: RefCell<[Option<Vec<u8>>; 4]>,
+    written: RefCell<[Option<u64>; 4]>,
     notice: RefCell<Option<String>>,
     backed_up: Cell<bool>,
 }
@@ -157,13 +159,14 @@ impl JsonDirStore {
         }
 
         let notice = match self.migrate_from(&legacy) {
-            Ok(migrated) => format!(
-                "Данные перенесены из {} в {} (старый файл сохранён как {})",
-                legacy.display(),
-                self.dir.display(),
-                migrated.display(),
-            ),
-            Err(error) => format!("Не удалось перенести {}: {error}", legacy.display()),
+            #[rustfmt::skip]
+             Ok(migrated) => trf("Данные перенесены из {0} в {1} (старый файл сохранён как {2})", &[
+                 &legacy.display().to_string(),
+                 &self.dir.display().to_string(),
+                 &migrated.display().to_string(),
+             ]),
+            #[rustfmt::skip]
+             Err(error) => trf("Не удалось перенести {0}: {1}", &[&legacy.display().to_string(), &error]),
         };
 
         *self.notice.borrow_mut() = Some(notice);
@@ -174,15 +177,20 @@ impl JsonDirStore {
             .load()
             .and_then(AppData::finish_load)?;
 
-        fs::create_dir_all(&self.dir)
-            .map_err(|error| format!("Не удалось создать {}: {error}", self.dir.display()))?;
+        #[rustfmt::skip]
+         fs::create_dir_all(&self.dir).map_err(|error| trf("Не удалось создать {0}: {1}", &[
+             &self.dir.display().to_string(),
+             &error.to_string(),
+         ]))?;
 
         self.save(&data)?;
 
         let migrated = migrated_path(legacy);
-        fs::rename(legacy, &migrated)
-            .map_err(|error| format!("Не удалось переименовать {}: {error}", legacy.display()))?;
-
+        #[rustfmt::skip]
+         fs::rename(legacy, &migrated).map_err(|error| trf("Не удалось переименовать {0}: {1}", &[
+             &legacy.display().to_string(),
+             &error.to_string(),
+         ]))?;
         Ok(migrated)
     }
 
@@ -263,6 +271,13 @@ impl ClassroomStore for JsonDirStore {
     }
 
     fn save(&self, data: &AppData) -> Result<(), String> {
+        fs::create_dir_all(&self.dir).map_err(|error| {
+            format!(
+                "Не удалось создавать папку данных {}: {error}",
+                self.dir.display()
+            )
+        })?;
+
         let parts = split(data);
 
         let files = [
@@ -275,14 +290,19 @@ impl ClassroomStore for JsonDirStore {
         let mut written = self.written.borrow_mut();
 
         for (index, (name, bytes)) in files.into_iter().enumerate() {
-            if written[index].as_deref() == Some(bytes.as_slice()) {
+            let hash = fingerprint(&bytes);
+
+            if written[index] == Some(hash) {
                 continue;
             }
 
-            write_bytes_atomic(&self.path(name), &bytes)
-                .map_err(|error| format!("Не удалось записать {name}: {error}"))?;
+            #[rustfmt::skip]
+             write_bytes_atomic(&self.path(name), &bytes).map_err(|error| trf("Не удалось записать {0}: {1}", &[
+                 name,
+                 &error.to_string(),
+             ]))?;
 
-            written[index] = Some(bytes);
+            written[index] = Some(hash);
         }
 
         Ok(())
@@ -301,19 +321,33 @@ fn read_file(dir: &Path, name: &str) -> Result<Option<Vec<u8>>, String> {
     match fs::read(dir.join(name)) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("Не удалось прочитать {name}: {error}")),
+        #[rustfmt::skip]
+         Err(error) => Err(trf("Не удалось прочитать {0}: {1}", &[
+             name,
+             &error.to_string(),
+         ])),
     }
 }
 
 fn decode<T: DeserializeOwned>(name: &str, bytes: Option<Vec<u8>>) -> Result<T, String> {
-    let bytes = bytes.ok_or_else(|| format!("Файл {name} не найден"))?;
+    let bytes = bytes.ok_or_else(|| trf("Файл {0} не найден", &[name]))?;
 
-    serde_json::from_slice(&bytes).map_err(|error| format!("Файл {name} повреждён: {error}"))
+    serde_json::from_slice(&bytes)
+        .map_err(|error| trf("Файл {0} повреждён: {1}", &[name, &error.to_string()]))
 }
 
 fn encode<T: Serialize>(name: &str, value: &T) -> Result<Vec<u8>, String> {
-    serde_json::to_vec_pretty(value)
-        .map_err(|error| format!("Не удалось сериализовать {name}: {error}"))
+    serde_json::to_vec_pretty(value).map_err(|error| {
+        #[rustfmt::skip]
+         let message = trf("Не удалось сериализовать {0}: {1}", &[name, &error.to_string()]);
+        message
+    })
+}
+
+fn fingerprint(bytes: &[u8]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    hasher.write(bytes);
+    hasher.finish()
 }
 
 fn migrated_path(legacy: &Path) -> PathBuf {
@@ -327,6 +361,7 @@ mod tests {
     use super::*;
     use crate::models::Role;
     use crate::storage::json::save_json;
+    use crate::storage::session::Session;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static TEST_COUNTER: AtomicUsize = AtomicUsize::new(0);
@@ -578,5 +613,37 @@ mod tests {
         assert_eq!(names.len(), 5);
         assert!(!names.contains(&String::from("20000101-000000")));
         assert!(!names.contains(&String::from("20000102-000000")));
+    }
+    #[test]
+    fn save_creates_missing_data_folder() {
+        let dir = TempDir::new("create_folder");
+        let target = dir.path().join("new_dir");
+        let store = JsonDirStore::new(&target);
+
+        store.save(&sample()).unwrap();
+
+        for name in FILE_NAMES {
+            assert!(target.join(name).exists(), "{name} was not written");
+        }
+    }
+
+    #[test]
+    fn session_opens_missing_folder_and_saves_first_change() {
+        let dir = TempDir::new("session_missing_folder");
+        let missing = dir.path().join("new_dir");
+        let mut session = Session::open(Box::new(JsonDirStore::new(&missing)));
+
+        session
+            .change(|data| {
+                data.add_computer("PC-01".into(), "101".into(), 2)
+                    .map(|_| ())
+            })
+            .unwrap();
+
+        assert!(!session.is_dirty());
+
+        for name in FILE_NAMES {
+            assert!(missing.join(name).exists(), "{name} was not written");
+        }
     }
 }

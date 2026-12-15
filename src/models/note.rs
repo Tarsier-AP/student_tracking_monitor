@@ -2,6 +2,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::UserId;
+use crate::i18n::{tr, trf};
 
 id_type!(MessageId);
 
@@ -25,12 +26,14 @@ impl Note {
         message: String,
         created_at: Timestamp,
     ) -> Result<Self, String> {
+        let limit = MAX_MESSAGE_LEN.to_string();
+
         if message.trim().is_empty() {
-            return Err(String::from("Сообщение не может быть пустым"));
+            return Err(tr("Заметка не может быть пустой").to_owned());
         }
 
         if message.chars().count() > MAX_MESSAGE_LEN {
-            return Err(format!("Сообщение длиннее {MAX_MESSAGE_LEN} символов"));
+            return Err(trf("Сообщение длиннее {0} символов", &[&limit]));
         }
 
         Ok(Self {
@@ -111,7 +114,7 @@ impl NoteBook {
         message: String,
         edited_at: Timestamp,
     ) -> Result<(), String> {
-        let index = self.index(id).ok_or("Заметка не найдена")?;
+        let index = self.index(id).ok_or(tr("Заметка не найдена"))?;
         self.notes[index].edit(message, edited_at)
     }
 

@@ -2,13 +2,10 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::tr;
 use crate::models::student::{parse_repositories, parse_task};
 use crate::models::{PresenceStatus, Role, Student, StudentDetails, StudentId, User, UserId};
 
-/// Пользователи и студенты вместе со своими счётчиками id.
-///
-/// Всё, что выходит за пределы этих двух коллекций (очередь, посадка на
-/// компьютер, заметки), остаётся в `AppData`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Roster {
@@ -108,7 +105,7 @@ impl Roster {
 
     pub fn add_user(&mut self, full_name: String, role: Role) -> Result<UserId, String> {
         if role == Role::Student {
-            return Err("Студента создавайте через «Новый студент»".into());
+            return Err(tr("Студента создавайте через «Новый студент»").into());
         }
 
         let mut user = User::new(UserId(0), full_name.trim().to_owned(), role)?;
@@ -129,9 +126,11 @@ impl Roster {
         group: String,
         details: Option<StudentDetails>,
     ) -> Result<(), String> {
-        let student = self.student_index(id).ok_or("Студент не найден")?;
+        let student = self.student_index(id).ok_or(tr("Студент не найден"))?;
         let user_id = self.students[student].user_id;
-        let user = self.user_index(user_id).ok_or("Пользователь не найден")?;
+        let user = self
+            .user_index(user_id)
+            .ok_or(tr("Пользователь не найден"))?;
 
         let parsed_details = match details {
             Some(details) => {
@@ -175,10 +174,10 @@ impl Roster {
     // MARK: Archive
 
     pub fn archive_student(&mut self, id: StudentId) -> Result<(), String> {
-        let student = self.student_mut(id).ok_or("Студент не найден")?;
+        let student = self.student_mut(id).ok_or(tr("Студент не найден"))?;
 
         if student.presence_status() != PresenceStatus::Absent {
-            return Err("Сначала освободите студента".into());
+            return Err(tr("Сначала освободите студента").into());
         }
 
         student.archive();
@@ -186,21 +185,19 @@ impl Roster {
     }
 
     pub fn restore_student(&mut self, id: StudentId) -> Result<(), String> {
-        self.student_mut(id).ok_or("Студент не найден")?.restore();
+        self.student_mut(id)
+            .ok_or(tr("Студент не найден"))?
+            .restore();
         Ok(())
     }
 
     // MARK: Deletion
 
-    /// Удаляет студента и возвращает его пользователя.
-    ///
-    /// Пользователя нельзя удалять здесь: на него могут ссылаться заметки
-    /// или другие студенты. Это решает `AppData`.
     pub fn remove_student(&mut self, id: StudentId) -> Result<UserId, String> {
-        let student = self.student(id).ok_or("Студент не найден")?;
+        let student = self.student(id).ok_or(tr("Студент не найден"))?;
 
         if student.presence_status() != PresenceStatus::Absent {
-            return Err("Сначала освободите студента".into());
+            return Err(tr("Сначала освободите студента").into());
         }
 
         let user_id = student.user_id;

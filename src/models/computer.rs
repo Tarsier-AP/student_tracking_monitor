@@ -3,6 +3,8 @@ use std::net::IpAddr;
 use super::{MAX_TEXT_LEN, PresenceStatus, Student, StudentId, WaitingQueue};
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::tr;
+
 id_type!(ComputerId);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -15,9 +17,9 @@ pub enum ComputerAvailability {
 impl ComputerAvailability {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Online => "в сети",
-            Self::Offline => "выключен",
-            Self::Maintenance => "обслуживание",
+            Self::Online => tr("в сети"),
+            Self::Offline => tr("выключен"),
+            Self::Maintenance => tr("обслуживание"),
         }
     }
 }
@@ -53,15 +55,15 @@ impl Computer {
         max_student: usize,
     ) -> Result<Self, String> {
         if name.trim().is_empty() {
-            return Err(String::from("Название компьютера не может быть пустым"));
+            return Err(tr("Название компьютера не может быть пустым").to_owned());
         }
 
         if room.trim().is_empty() {
-            return Err(String::from("Аудитория не может быть пустой"));
+            return Err(tr("Аудитория не может быть пустой").to_owned());
         }
 
         if max_student == 0 {
-            return Err(String::from("Вместимость должна быть больше нуля"));
+            return Err(tr("Вместимость должна быть больше нуля").to_owned());
         }
 
         Ok(Self {
@@ -81,7 +83,7 @@ impl Computer {
 
     pub fn set_name(&mut self, name: String) -> Result<(), String> {
         if name.trim().is_empty() {
-            return Err(String::from("Название компьютера не может быть пустым"));
+            return Err(tr("Название компьютера не может быть пустым").to_owned());
         }
 
         self.name = name;
@@ -90,7 +92,7 @@ impl Computer {
 
     pub fn set_room(&mut self, room: String) -> Result<(), String> {
         if room.trim().is_empty() {
-            return Err(String::from("Аудитория не может быть пустой"));
+            return Err(tr("Аудитория не может быть пустой").to_owned());
         }
 
         self.room = room;
@@ -99,7 +101,7 @@ impl Computer {
 
     pub fn set_description(&mut self, description: String) -> Result<(), String> {
         if description.trim().chars().count() > MAX_TEXT_LEN {
-            return Err("Описание слишком длинное".into());
+            return Err(tr("Описание слишком длинное").into());
         }
 
         self.description = Some(description);
@@ -112,7 +114,7 @@ impl Computer {
 
     pub fn set_inventory_code(&mut self, code: String) -> Result<(), String> {
         if code.trim().chars().count() > MAX_TEXT_LEN {
-            return Err("Инвентарный код слишком длинный".into());
+            return Err(tr("Инвентарный код слишком длинный").into());
         }
 
         self.inventory_code = Some(code);
@@ -136,7 +138,7 @@ impl Computer {
         let ip: IpAddr = ip
             .trim()
             .parse()
-            .map_err(|_| "Неверный IP-адрес".to_string())?;
+            .map_err(|_| tr("Неверный IP-адрес").to_string())?;
 
         self.ip = Some(ip.to_string());
         Ok(())
@@ -152,11 +154,11 @@ impl Computer {
 
     pub fn set_max_student(&mut self, max_student: usize) -> Result<(), String> {
         if max_student == 0 {
-            return Err(String::from("Вместимость должна быть больше нуля"));
+            return Err(tr("Вместимость должна быть больше нуля").to_owned());
         }
 
         if max_student < self.current_students.len() {
-            return Err(String::from("Вместимость меньше числа сидящих студентов"));
+            return Err(tr("Вместимость меньше числа сидящих студентов").to_owned());
         }
 
         self.max_student = max_student;
@@ -234,25 +236,25 @@ impl Computer {
 
     pub fn can_seat(&self, student: &Student) -> Result<(), String> {
         if student.is_archived() {
-            return Err("Студент в архиве".into());
+            return Err(tr("Студент в архиве").into());
         }
 
         if student.presence_status() == PresenceStatus::AtComputer
             || self.current_students.contains(&student.id)
         {
-            return Err("Студент уже за компьютером".into());
+            return Err(tr("Студент уже за компьютером").into());
         }
 
         if self.is_archived {
-            return Err("Компьютер в архиве".into());
+            return Err(tr("Компьютер в архиве").into());
         }
 
         if self.availability != ComputerAvailability::Online {
-            return Err("Компьютер выключен".into());
+            return Err(tr("Компьютер выключен").into());
         }
 
         if self.current_students.len() >= self.max_student {
-            return Err("Нет свободных мест".into());
+            return Err(tr("Нет свободных мест").into());
         }
 
         Ok(())
@@ -300,15 +302,15 @@ impl Computer {
         for student_id in &self.current_students {
             let index = match students.binary_search_by_key(&student_id.0, |student| student.id.0) {
                 Ok(index) => index,
-                Err(_) => return Err(String::from("Студент не найден")),
+                Err(_) => return Err(tr("Студент не найден").to_owned()),
             };
 
             if students[index].presence_status() == PresenceStatus::Waiting {
-                return Err("Студент уже в очереди".into());
+                return Err(tr("Студент уже в очереди").into());
             }
 
             if students[index].presence_status() != PresenceStatus::AtComputer {
-                return Err("Неверный статус студента".into());
+                return Err(tr("Неверный статус студента").into());
             }
         }
 
@@ -336,7 +338,7 @@ fn normalize_mac(mac: &str) -> Result<String, String> {
     } else if mac.contains('-') {
         '-'
     } else {
-        return Err("Неверный MAC-адрес".into());
+        return Err(tr("Неверный MAC-адрес").into());
     };
 
     let parts: Vec<&str> = mac.split(separator).collect();
@@ -346,7 +348,7 @@ fn normalize_mac(mac: &str) -> Result<String, String> {
             .iter()
             .any(|part| part.len() != 2 || !part.chars().all(|c| c.is_ascii_hexdigit()))
     {
-        return Err("Неверный MAC-адрес".into());
+        return Err(tr("Неверный MAC-адрес").into());
     }
 
     Ok(parts

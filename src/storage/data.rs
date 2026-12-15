@@ -13,6 +13,7 @@ use crate::models::{
 
 use super::lab::Lab;
 use super::roster::Roster;
+use crate::i18n::{tr, trf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -84,20 +85,20 @@ impl AppData {
 
     pub fn validate(&self) -> Result<(), String> {
         if self.schema_version > 1 {
-            return Err(format!(
-                "Файл создан в более новой версии приложения (schema_version {}). Обновитье приложение.",
-                self.schema_version
-            ));
+            #[rustfmt::skip]
+                return Err(trf("Файл создан в более новой версии приложения (schema_version {0}). Обновитье приложение.", &[
+                &self.schema_version.to_string(),
+            ]));
         }
         let user_ids: HashSet<UserId> = self.roster.users.iter().map(|user| user.id).collect();
 
         if user_ids.len() != self.roster.users.len() {
-            return Err(String::from("Пользователи с одинаковым id"));
+            return Err(tr("Пользователи с одинаковым id").to_owned());
         }
 
         for pair in self.roster.users.windows(2) {
             if pair[0].id.0 >= pair[1].id.0 {
-                return Err(String::from("Пользователи с невозрастающим id"));
+                return Err(tr("Пользователи с невозрастающим id").to_owned());
             }
         }
 
@@ -109,18 +110,21 @@ impl AppData {
             .collect();
 
         if student_ids.len() != self.roster.students.len() {
-            return Err(String::from("Студенты с одинаковым id"));
+            return Err(tr("Студенты с одинаковым id").to_owned());
         }
 
         for pair in self.roster.students.windows(2) {
             if pair[0].id.0 >= pair[1].id.0 {
-                return Err(String::from("Студенты с невозрастающим id"));
+                return Err(tr("Студенты с невозрастающим id").to_owned());
             }
         }
 
         for student in &self.roster.students {
             if !user_ids.contains(&student.user_id) {
-                return Err(format!("У студента {} нет пользователя", student.id.0));
+                #[rustfmt::skip]
+                return Err(trf("У студента {0} нет пользователя", &[
+                    &student.id.0.to_string(),
+                    ]));
             }
 
             if student
@@ -128,33 +132,39 @@ impl AppData {
                 .as_ref()
                 .is_some_and(|task| task.title.trim().is_empty())
             {
-                return Err(format!("У студента {} пустое задание", student.id.0));
+                #[rustfmt::skip]
+                return Err(trf("У студента {0} пустое задание", &[
+                     &student.id.0.to_string(),
+                 ]));
             }
         }
 
         for pair in self.notebook.notes().windows(2) {
             if pair[0].id.0 >= pair[1].id.0 {
-                return Err(String::from("Заметки с одинаковым или неправильным id"));
+                return Err(tr("Заметки с одинаковым или неправильным id").to_owned());
             }
         }
 
         for note in self.notebook.notes() {
             if !user_ids.contains(&note.sent_by) {
-                return Err(format!("У заметки {} нет автора", note.id.0));
+                return Err(trf("У заметки {0} нет автора", &[&note.id.0.to_string()]));
             }
 
             if !user_ids.contains(&note.sent_to) {
-                return Err(format!("У заметки {} нет получателя", note.id.0));
+                #[rustfmt::skip]
+                 return Err(trf("У заметки {0} нет получателя", &[
+                     &note.id.0.to_string(),
+                 ]));
             }
 
             if note
                 .edited_at
                 .is_some_and(|edited_at| edited_at < note.created_at)
             {
-                return Err(format!(
-                    "У заметки {} время изменения раньше создания",
-                    note.id.0
-                ));
+                #[rustfmt::skip]
+                 return Err(trf("У заметки {0} время изменения раньше создания", &[
+                     &note.id.0.to_string(),
+                 ]));
             }
         }
 
@@ -166,12 +176,12 @@ impl AppData {
             .collect();
 
         if computer_ids.len() != self.lab.computers.len() {
-            return Err(String::from("Компьютеры с одинаковым id"));
+            return Err(tr("Компьютеры с одинаковым id").to_owned());
         }
 
         for pair in self.lab.computers.windows(2) {
             if pair[0].id.0 >= pair[1].id.0 {
-                return Err(String::from("Компьютеры с невозрастающим id"));
+                return Err(tr("Компьютеры с невозрастающим id").to_owned());
             }
         }
 
@@ -186,37 +196,40 @@ impl AppData {
 
         for computer in &self.lab.computers {
             if computer.max_student() == 0 {
-                return Err(format!(
-                    "У компьютера {} нулевая вместимость",
-                    computer.id.0
-                ));
+                #[rustfmt::skip]
+                 return Err(trf("У компьютера {0} нулевая вместимость", &[
+                     &computer.id.0.to_string(),
+                 ]));
             }
 
             if computer.students().len() > computer.max_student() {
-                return Err(format!(
-                    "У компьютера {} мест меньше, чем студентов",
-                    computer.id.0
-                ));
+                #[rustfmt::skip]
+                 return Err(trf("У компьютера {0} мест меньше, чем студентов", &[
+                     &computer.id.0.to_string(),
+                 ]));
             }
 
             for student_id in computer.students() {
                 if !assigned.insert(*student_id) {
-                    return Err(format!("Студент {} назначен дважды", student_id.0));
+                    #[rustfmt::skip]
+                     return Err(trf("Студент {0} назначен дважды", &[
+                         &student_id.0.to_string(),
+                     ]));
                 }
 
                 match students.get(student_id) {
                     Some(student) if student.presence_status() == PresenceStatus::AtComputer => {}
                     Some(_) => {
-                        return Err(format!(
-                            "Студент {} на компьютере, но не в статусе AtComputer",
-                            student_id.0
-                        ));
+                        #[rustfmt::skip]
+                         return Err(trf("Студент {0} на компьютере, но не в статусе AtComputer", &[
+                             &student_id.0.to_string(),
+                         ]));
                     }
                     None => {
-                        return Err(format!(
-                            "Компьютер {} ссылается на несуществующего студента",
-                            computer.id.0
-                        ));
+                        #[rustfmt::skip]
+                         return Err(trf("Компьютер {0} ссылается на несуществующего студента", &[
+                             &computer.id.0.to_string(),
+                         ]));
                     }
                 }
             }
@@ -226,10 +239,10 @@ impl AppData {
             if student.presence_status() == PresenceStatus::AtComputer
                 && !assigned.contains(&student.id)
             {
-                return Err(format!(
-                    "Студент {} в статусе AtComputer, но ни на одном компьютере",
-                    student.id.0
-                ));
+                #[rustfmt::skip]
+                 return Err(trf("Студент {0} в статусе AtComputer, но ни на одном компьютере", &[
+                     &student.id.0.to_string(),
+                 ]));
             }
         }
 
@@ -237,7 +250,10 @@ impl AppData {
 
         for student_id in &self.queue {
             if !queued.insert(*student_id) {
-                return Err(format!("Студент {} стоит в очереди дважды", student_id.0));
+                #[rustfmt::skip]
+                 return Err(trf("Студент {0} стоит в очереди дважды", &[
+                     &student_id.0.to_string(),
+                 ]));
             }
 
             match students.get(student_id) {
@@ -245,13 +261,16 @@ impl AppData {
                     if student.presence_status() == PresenceStatus::Waiting
                         && !student.is_archived() => {}
                 Some(_) => {
-                    return Err(format!(
-                        "Студент {} в очереди с неверным статусом",
-                        student_id.0
-                    ));
+                    #[rustfmt::skip]
+                     return Err(trf("Студент {0} в очереди с неверным статусом", &[
+                         &student_id.0.to_string(),
+                     ]));
                 }
                 None => {
-                    return Err(format!("В очереди несуществующий студент {}", student_id.0));
+                    #[rustfmt::skip]
+                     return Err(trf("В очереди несуществующий студент {0}", &[
+                         &student_id.0.to_string(),
+                     ]));
                 }
             }
         }
@@ -259,10 +278,10 @@ impl AppData {
         for student in &self.roster.students {
             if student.presence_status() == PresenceStatus::Waiting && !queued.contains(&student.id)
             {
-                return Err(format!(
-                    "Студент {} в статусе Waiting, но не в очереди",
-                    student.id.0
-                ));
+                #[rustfmt::skip]
+                 return Err(trf("Студент {0} в статусе Waiting, но не в очереди", &[
+                     &student.id.0.to_string(),
+                 ]));
             }
         }
 
@@ -271,15 +290,15 @@ impl AppData {
 
         for position in &self.lab.room_layout.positions {
             if !computer_ids.contains(&position.computer_id) {
-                return Err(String::from("Раскладка ссылается на неизвестный компьютер"));
+                return Err(tr("Раскладка ссылается на неизвестный компьютер").to_owned());
             }
 
             if !placed.insert(position.computer_id) {
-                return Err(String::from("Компьютер расставлен дважды"));
+                return Err(tr("Компьютер расставлен дважды").to_owned());
             }
 
             if !cells.insert((position.grid_x, position.grid_y)) {
-                return Err(String::from("Два компьютера стоят в одной клетке"));
+                return Err(tr("Два компьютера стоят в одной клетке").to_owned());
             }
         }
 
@@ -343,11 +362,11 @@ impl AppData {
         let student = self
             .roster
             .student_index(student_id)
-            .ok_or("Студент не найден")?;
+            .ok_or(tr("Студент не найден"))?;
         let computer = self
             .lab
             .computer_index(computer_id)
-            .ok_or("Компьютер не найден")?;
+            .ok_or(tr("Компьютер не найден"))?;
 
         assignment::assign_student(
             &mut self.roster.students[student],
@@ -363,13 +382,13 @@ impl AppData {
         let student = self
             .roster
             .student_index(student_id)
-            .ok_or("Студент не найден")?;
+            .ok_or(tr("Студент не найден"))?;
         let computer = self
             .lab
             .computers
             .iter()
             .position(|computer| computer.students().contains(&student_id))
-            .ok_or("Студент не за компьютером")?;
+            .ok_or(tr("Студент не за компьютером"))?;
 
         self.unassign_indices(student, computer, now)
     }
@@ -383,17 +402,17 @@ impl AppData {
         let computer = self
             .lab
             .computer_index(computer_id)
-            .ok_or("Компьютер не найден")?;
+            .ok_or(tr("Компьютер не найден"))?;
         let student = self
             .roster
             .student_index(student_id)
-            .ok_or("Студент не найден")?;
+            .ok_or(tr("Студент не найден"))?;
 
         if !self.lab.computers[computer]
             .students()
             .contains(&student_id)
         {
-            return Err("Студент не за этим компьютером".into());
+            return Err(tr("Студент не за этим компьютером").into());
         }
 
         self.unassign_indices(student, computer, now)
@@ -419,15 +438,15 @@ impl AppData {
         let index = self
             .roster
             .student_index(student_id)
-            .ok_or("Студент не найден")?;
+            .ok_or(tr("Студент не найден"))?;
         let student = &self.roster.students[index];
 
         if student.is_archived() {
-            return Err("Студент в архиве".into());
+            return Err(tr("Студент в архиве").into());
         }
 
         if student.presence_status() == PresenceStatus::AtComputer {
-            return Err("Студент за компьютером".into());
+            return Err(tr("Студент за компьютером").into());
         }
 
         self.queue.push_back(student_id)?;
@@ -438,7 +457,7 @@ impl AppData {
 
     pub fn dequeue(&mut self, student_id: StudentId) -> Result<(), String> {
         if !self.queue.remove(student_id) {
-            return Err("Студента нет в очереди".into());
+            return Err(tr("Студента нет в очереди").into());
         }
 
         if let Some(student) = self.student_mut(student_id) {
@@ -498,14 +517,17 @@ impl AppData {
     // MARK: Notes
 
     pub fn set_current_user(&mut self, id: UserId) -> Result<(), String> {
-        let index = self.roster.user_index(id).ok_or("Пользователь не найден")?;
+        let index = self
+            .roster
+            .user_index(id)
+            .ok_or(tr("Пользователь не найден"))?;
 
         if self.roster.users[index].is_archived {
-            return Err("Пользователь в архиве".into());
+            return Err(tr("Пользователь в архиве").into());
         }
 
         if self.roster.users[index].role == Role::Student {
-            return Err("Студент не может быть автором заметки".into());
+            return Err(tr("Студент не может быть автором заметки").into());
         }
 
         self.current_user = Some(id);
@@ -518,25 +540,30 @@ impl AppData {
         message: String,
         created_at: Timestamp,
     ) -> Result<MessageId, String> {
-        let sent_by = self.current_user.ok_or("Текущий пользователь не выбран")?;
+        let sent_by = self
+            .current_user
+            .ok_or(tr("Текущий пользователь не выбран"))?;
 
-        let author_index = self.roster.user_index(sent_by).ok_or("Автор не найден")?;
+        let author_index = self
+            .roster
+            .user_index(sent_by)
+            .ok_or(tr("Автор не найден"))?;
 
         if self.roster.users[author_index].is_archived {
-            return Err("Автор в архиве".into());
+            return Err(tr("Автор в архиве").into());
         }
 
         if self.roster.users[author_index].role == Role::Student {
-            return Err("Студент не может быть автором заметки".into());
+            return Err(tr("Студент не может быть автором заметки").into());
         }
 
         let recipient_index = self
             .roster
             .user_index(sent_to)
-            .ok_or("Получатель не найден")?;
+            .ok_or(tr("Получатель не найден"))?;
 
         if self.roster.users[recipient_index].is_archived {
-            return Err("Получатель в архиве".into());
+            return Err(tr("Получатель в архиве").into());
         }
 
         self.notebook.add(sent_by, sent_to, message, created_at)
@@ -548,11 +575,13 @@ impl AppData {
         message: String,
         edited_at: Timestamp,
     ) -> Result<(), String> {
-        let current_user = self.current_user.ok_or("Текущий пользователь не выбран")?;
-        let note = self.notebook.get(id).ok_or("Заметка не найдена")?;
+        let current_user = self
+            .current_user
+            .ok_or(tr("Текущий пользователь не выбран"))?;
+        let note = self.notebook.get(id).ok_or(tr("Заметка не найдена"))?;
 
         if note.sent_by != current_user {
-            return Err("Редактировать заметку может только автор".into());
+            return Err(tr("Редактировать заметку может только автор").into());
         }
 
         self.notebook.edit(id, message, edited_at)
@@ -1664,9 +1693,9 @@ mod tests {
             .unwrap(),
         );
 
-        assert_eq!(data.notebook.get(MessageId::new(1)).is_some(), true);
-        assert_eq!(data.notebook.get(MessageId::new(2)).is_some(), true);
-        assert_eq!(data.notebook.get(MessageId::new(99)).is_none(), true);
+        assert!(data.notebook.get(MessageId::new(1)).is_some());
+        assert!(data.notebook.get(MessageId::new(2)).is_some());
+        assert!(data.notebook.get(MessageId::new(99)).is_none());
     }
 
     #[test]
