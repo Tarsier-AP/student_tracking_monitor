@@ -5,7 +5,7 @@ use jiff::Timestamp;
 
 use crate::i18n::{tr, trf};
 use crate::models::{ComputerAvailability, ComputerId, StudentId};
-use crate::ui::theme::palette;
+use crate::ui::theme::{Palette, palette};
 use crate::ui::widgets::{self, ButtonKind};
 use crate::ui::{ClassroomManager, CreateForm};
 
@@ -35,6 +35,29 @@ impl ClassroomManager {
             .count();
         let archived = self.session.data().lab().computers().len() - active;
 
+        self.draw_computers_header(ui, palette, active, archived);
+
+        ui.add_space(8.0);
+        widgets::divider(ui);
+        ui.add_space(4.0);
+        ui.add(
+            eframe::egui::TextEdit::singleline(&mut self.filters.computer_search)
+                .hint_text(tr("Поиск по имени или аудитории"))
+                .desired_width(f32::INFINITY),
+        );
+        ui.add_space(4.0);
+
+        let items = self.computer_list_items(palette);
+        self.draw_computer_list(ui, palette, items);
+    }
+
+    fn draw_computers_header(
+        &mut self,
+        ui: &mut eframe::egui::Ui,
+        palette: Palette,
+        active: usize,
+        archived: usize,
+    ) {
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(tr("Компьютеры"))
@@ -68,19 +91,13 @@ impl ClassroomManager {
                     .color(palette.muted),
             );
         }
+    }
 
-        ui.add_space(8.0);
-        widgets::divider(ui);
-        ui.add_space(4.0);
-        ui.add(
-            eframe::egui::TextEdit::singleline(&mut self.filters.computer_search)
-                .hint_text(tr("Поиск по имени или аудитории"))
-                .desired_width(f32::INFINITY),
-        );
-        ui.add_space(4.0);
-
-        let items: Vec<(ComputerId, String, String, eframe::egui::Color32, String)> = self
-            .session
+    fn computer_list_items(
+        &self,
+        palette: Palette,
+    ) -> Vec<(ComputerId, String, String, eframe::egui::Color32, String)> {
+        self.session
             .data()
             .lab()
             .computers()
@@ -91,8 +108,8 @@ impl ClassroomManager {
                 }
 
                 matches_search(
-                    &computer.name,
-                    &computer.room,
+                    computer.name(),
+                    computer.room(),
                     &self.filters.computer_search,
                 )
             })
@@ -103,7 +120,7 @@ impl ClassroomManager {
                     trf(
                         "архив · {0} · {1}/{2} · {3}",
                         &[
-                            computer.room.as_str(),
+                            computer.room(),
                             &occupied.to_string(),
                             &max.to_string(),
                             computer.availability().label(),
@@ -113,7 +130,7 @@ impl ClassroomManager {
                     trf(
                         "{0} · {1}/{2} · {3}",
                         &[
-                            computer.room.as_str(),
+                            computer.room(),
                             &occupied.to_string(),
                             &max.to_string(),
                             computer.availability().label(),
@@ -123,14 +140,21 @@ impl ClassroomManager {
 
                 (
                     computer.id,
-                    computer.name.clone(),
+                    computer.name().to_owned(),
                     meta,
                     widgets::computer_led(palette, computer.availability(), occupied, max),
                     format!("{occupied}/{max}"),
                 )
             })
-            .collect();
+            .collect()
+    }
 
+    fn draw_computer_list(
+        &mut self,
+        ui: &mut eframe::egui::Ui,
+        palette: Palette,
+        items: Vec<(ComputerId, String, String, eframe::egui::Color32, String)>,
+    ) {
         if items.is_empty() {
             if self.filters.computer_search.trim().is_empty() {
                 widgets::empty_state(
@@ -190,6 +214,14 @@ impl ClassroomManager {
             return;
         };
 
+        Self::draw_computer_header(ui, &view, palette);
+        self.draw_computer_actions(ui, &view, computer_id);
+        Self::draw_computer_hardware(ui, &view, palette);
+
+        self.draw_computer_seating(ui, computer_id);
+    }
+
+    fn draw_computer_header(ui: &mut eframe::egui::Ui, view: &ComputerView, palette: Palette) {
         ui.label(
             RichText::new(&view.name)
                 .size(19.0)
@@ -223,7 +255,14 @@ impl ClassroomManager {
                     .color(palette.muted),
             );
         }
+    }
 
+    fn draw_computer_actions(
+        &mut self,
+        ui: &mut eframe::egui::Ui,
+        view: &ComputerView,
+        computer_id: ComputerId,
+    ) {
         ui.add_space(12.0);
         ui.horizontal_wrapped(|ui| {
             let toggle_label = if view.availability == ComputerAvailability::Online {
@@ -275,7 +314,9 @@ impl ClassroomManager {
                 self.forms.delete_target = Some(crate::ui::DeleteTarget::Computer(computer_id));
             }
         });
+    }
 
+    fn draw_computer_hardware(ui: &mut eframe::egui::Ui, view: &ComputerView, palette: Palette) {
         widgets::section_title(ui, tr("Оборудование"));
         let mut rows = Vec::new();
         if let Some(description) = view
@@ -308,20 +349,18 @@ impl ClassroomManager {
         } else {
             widgets::label_value_grid(ui, "computer_hardware", &rows, 112.0);
         }
-
-        self.draw_computer_seating(ui, computer_id);
     }
 
     fn computer_view(&self, computer_id: ComputerId) -> Option<ComputerView> {
         let computer = self.session.data().computer(computer_id)?;
 
         Some(ComputerView {
-            name: computer.name.clone(),
-            room: computer.room.clone(),
-            description: computer.description.clone(),
-            inventory_code: computer.inventory_code.clone(),
-            mac: computer.mac.clone(),
-            ip: computer.ip.clone(),
+            name: computer.name().to_owned(),
+            room: computer.room().to_owned(),
+            description: computer.description().map(str::to_owned),
+            inventory_code: computer.inventory_code().map(str::to_owned),
+            mac: computer.mac().map(str::to_owned),
+            ip: computer.ip().map(str::to_owned),
             occupied: computer.students().len(),
             max: computer.max_student(),
             availability: computer.availability(),
@@ -335,10 +374,20 @@ impl ClassroomManager {
         computer_id: ComputerId,
     ) {
         let palette = palette(ui.ctx());
-        let data = self.session.data();
-        let Some(computer) = data.computer(computer_id) else {
+        let Some((seated, eligible)) = self.seating_lists(computer_id) else {
             return;
         };
+
+        self.draw_seated_list(ui, palette, computer_id, &seated);
+        self.draw_seat_picker(ui, palette, computer_id, &eligible);
+    }
+
+    fn seating_lists(
+        &self,
+        computer_id: ComputerId,
+    ) -> Option<(Vec<(StudentId, String)>, Vec<(StudentId, String)>)> {
+        let data = self.session.data();
+        let computer = data.computer(computer_id)?;
 
         let names = data.student_names();
         let seated: Vec<(StudentId, String)> = computer
@@ -372,6 +421,16 @@ impl ClassroomManager {
             })
             .collect();
 
+        Some((seated, eligible))
+    }
+
+    fn draw_seated_list(
+        &mut self,
+        ui: &mut eframe::egui::Ui,
+        palette: Palette,
+        computer_id: ComputerId,
+        seated: &[(StudentId, String)],
+    ) {
         widgets::section_title(ui, tr("За компьютером"));
         if seated.is_empty() {
             ui.label(
@@ -380,7 +439,7 @@ impl ClassroomManager {
                     .color(palette.muted),
             );
         } else {
-            for (student_id, name) in &seated {
+            for (student_id, name) in seated {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(name).size(13.0).color(palette.text));
                     ui.with_layout(
@@ -397,7 +456,15 @@ impl ClassroomManager {
                 });
             }
         }
+    }
 
+    fn draw_seat_picker(
+        &mut self,
+        ui: &mut eframe::egui::Ui,
+        palette: Palette,
+        computer_id: ComputerId,
+        eligible: &[(StudentId, String)],
+    ) {
         widgets::section_title(ui, tr("Посадить студента"));
         if eligible.is_empty() {
             ui.label(
@@ -418,7 +485,7 @@ impl ClassroomManager {
             .width(ui.available_width())
             .selected_text(selected_name)
             .show_ui(ui, |ui| {
-                for (id, name) in &eligible {
+                for (id, name) in eligible {
                     ui.selectable_value(&mut self.selection.selected_student, Some(*id), name);
                 }
             });

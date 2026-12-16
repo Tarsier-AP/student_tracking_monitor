@@ -114,7 +114,7 @@ impl ClassroomManager {
                 }
 
                 let name = names.get(&student.id).copied().unwrap_or("");
-                matches_search(name, &student.group, &self.filters.student_search)
+                matches_search(name, student.group(), &self.filters.student_search)
             })
             .map(|student| {
                 let name = names
@@ -124,12 +124,9 @@ impl ClassroomManager {
                     .to_owned();
                 let presence = student.presence_status();
                 let meta = if student.is_archived() {
-                    trf(
-                        "архив · {0} · {1}",
-                        &[student.group.as_str(), presence.label()],
-                    )
+                    trf("архив · {0} · {1}", &[student.group(), presence.label()])
                 } else {
-                    trf("{0} · {1}", &[student.group.as_str(), presence.label()])
+                    trf("{0} · {1}", &[student.group(), presence.label()])
                 };
 
                 (
@@ -387,7 +384,7 @@ impl ClassroomManager {
             .users()
             .iter()
             .find(|user| user.id == student.user_id)?;
-        let task = student.task.as_ref();
+        let task = student.task();
 
         let tz = TimeZone::try_system().unwrap_or(TimeZone::UTC);
 
@@ -399,7 +396,7 @@ impl ClassroomManager {
 
         Some(StudentView {
             name: user.full_name.clone(),
-            group: student.group.clone(),
+            group: student.group().to_owned(),
             presence: student.presence_status(),
             archived: student.is_archived(),
             email: user.email.clone(),
@@ -413,16 +410,16 @@ impl ClassroomManager {
                 .and_then(|task| task.redmine_url.as_ref())
                 .map(ToString::to_string),
             repositories: student
-                .repositories
+                .repositories()
                 .iter()
                 .map(ToString::to_string)
                 .collect(),
             last_visit: student
-                .last_visit
+                .last_visit()
                 .map(format_activity)
                 .unwrap_or_else(|| "—".to_owned()),
             last_exit: student
-                .last_exit
+                .last_exit()
                 .map(format_activity)
                 .unwrap_or_else(|| "—".to_owned()),
             user_id: student.user_id,

@@ -323,13 +323,13 @@ impl ClassroomManager {
 
         self.forms.computer_edit = Some(ComputerEdit {
             id,
-            name: computer.name.clone(),
-            room: computer.room.clone(),
+            name: computer.name().to_owned(),
+            room: computer.room().to_owned(),
             seats: computer.max_student(),
-            description: computer.description.clone().unwrap_or_default(),
-            inventory_code: computer.inventory_code.clone().unwrap_or_default(),
-            mac: computer.mac.clone().unwrap_or_default(),
-            ip: computer.ip.clone().unwrap_or_default(),
+            description: computer.description().unwrap_or_default().to_owned(),
+            inventory_code: computer.inventory_code().unwrap_or_default().to_owned(),
+            mac: computer.mac().unwrap_or_default().to_owned(),
+            ip: computer.ip().unwrap_or_default().to_owned(),
         });
     }
 
@@ -347,12 +347,12 @@ impl ClassroomManager {
             return;
         };
 
-        let task = student.task.as_ref();
+        let task = student.task();
 
         self.forms.student_edit = Some(StudentEdit {
             id,
             name: user.full_name.clone(),
-            group: student.group.clone(),
+            group: student.group().to_owned(),
             email: user.email.clone().unwrap_or_default(),
             phone: user.phone.clone().unwrap_or_default(),
             task_title: task.map(|task| task.title.clone()).unwrap_or_default(),
@@ -366,7 +366,7 @@ impl ClassroomManager {
                 .map(ToString::to_string)
                 .unwrap_or_default(),
             repositories: student
-                .repositories
+                .repositories()
                 .iter()
                 .map(|repository| repository.as_str())
                 .collect::<Vec<_>>()
@@ -395,19 +395,23 @@ impl ClassroomManager {
 
     fn draw_header(&mut self, ui: &mut egui::Ui) {
         let palette = palette(ui.ctx());
-        let data = self.session.data();
-        let active_computers = data
+        let active_computers = self
+            .session
+            .data()
             .lab()
             .computers()
             .iter()
             .filter(|computer| !computer.is_archived())
             .count();
-        let active_students = data
+        let active_students = self
+            .session
+            .data()
             .roster()
             .students()
             .iter()
             .filter(|student| !student.is_archived())
             .count();
+        let queued = self.session.data().queue().len();
 
         let response = egui::Panel::top("header")
             .exact_size(64.0)
@@ -429,73 +433,15 @@ impl ClassroomManager {
                     );
                     ui.add_space(26.0);
 
-                    for (tab, label) in [
-                        (Tab::Main, tr("Главное")),
-                        (Tab::Students, tr("Студенты")),
-                        (Tab::Queue, tr("Очередь")),
-                        (Tab::Computers, tr("Компьютеры")),
-                    ] {
-                        if widgets::tab_button(ui, self.tab == tab, label).clicked() {
-                            self.tab = tab;
-                        }
-                    }
+                    self.draw_header_tabs(ui);
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let (icon, label, next) = match self.settings.theme {
-                            ThemeSetting::System => (
-                                widgets::Icon::Contrast,
-                                tr("Тема: авто"),
-                                ThemeSetting::Dark,
-                            ),
-                            ThemeSetting::Dark => {
-                                (widgets::Icon::Moon, tr("Тема: тёмная"), ThemeSetting::Light)
-                            }
-                            ThemeSetting::Light => (
-                                widgets::Icon::Sun,
-                                tr("Тема: светлая"),
-                                ThemeSetting::System,
-                            ),
-                        };
-
-                        if widgets::icon_button(ui, icon, label).clicked() {
-                            self.settings.theme = next;
-                            ui.ctx().set_theme(next);
-                            if let Err(error) = self.settings.save(&self.data_dir) {
-                                self.notifier.set(error, true);
-                            }
-                        }
-
-                        let (code, next) = match i18n::language() {
-                            i18n::Lang::Ru => ("RU", i18n::Lang::En),
-                            i18n::Lang::En => ("EN", i18n::Lang::Ru),
-                        };
-
-                        if widgets::small_button(ui, code, ButtonKind::Quiet, true)
-                            .on_hover_text(tr("Сменить язык"))
-                            .clicked()
-                        {
-                            i18n::set_language(next);
-                            self.settings.language = next.code().to_owned();
-
-                            if let Err(error) = self.settings.save(&self.data_dir) {
-                                self.notifier.set(error, true);
-                            }
-
-                            ui.ctx().request_repaint();
-                        }
-
-                        ui.add_space(12.0);
-                        ui.label(
-                            RichText::new(trf(
-                                "{0} ПК · {1} студентов · {2} в очереди",
-                                &[
-                                    &active_computers.to_string(),
-                                    &active_students.to_string(),
-                                    &data.queue().len().to_string(),
-                                ],
-                            ))
-                            .size(12.0)
-                            .color(palette.secondary),
+                        self.draw_header_controls(
+                            ui,
+                            palette,
+                            active_computers,
+                            active_students,
+                            queued,
                         );
                     });
                 });
@@ -506,6 +452,90 @@ impl ClassroomManager {
             response.response.rect.bottom() - 0.5,
             Stroke::new(1.0, palette.hairline),
         );
+    }
+
+    fn draw_header_tabs(&mut self, ui: &mut egui::Ui) {
+        for (tab, label) in [
+            (Tab::Main, tr("Главное")),
+            (Tab::Students, tr("Студенты")),
+            (Tab::Queue, tr("Очередь")),
+            (Tab::Computers, tr("Компьютеры")),
+        ] {
+            if widgets::tab_button(ui, self.tab == tab, label).clicked() {
+                self.tab = tab;
+            }
+        }
+    }
+
+    fn draw_header_controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: theme::Palette,
+        active_computers: usize,
+        active_students: usize,
+        queued: usize,
+    ) {
+        self.draw_header_theme_button(ui);
+        self.draw_header_language_button(ui);
+
+        ui.add_space(12.0);
+        ui.label(
+            RichText::new(trf(
+                "{0} ПК · {1} студентов · {2} в очереди",
+                &[
+                    &active_computers.to_string(),
+                    &active_students.to_string(),
+                    &queued.to_string(),
+                ],
+            ))
+            .size(12.0)
+            .color(palette.secondary),
+        );
+    }
+
+    fn draw_header_theme_button(&mut self, ui: &mut egui::Ui) {
+        let (icon, label, next) = match self.settings.theme {
+            ThemeSetting::System => (
+                widgets::Icon::Contrast,
+                tr("Тема: авто"),
+                ThemeSetting::Dark,
+            ),
+            ThemeSetting::Dark => (widgets::Icon::Moon, tr("Тема: тёмная"), ThemeSetting::Light),
+            ThemeSetting::Light => (
+                widgets::Icon::Sun,
+                tr("Тема: светлая"),
+                ThemeSetting::System,
+            ),
+        };
+
+        if widgets::icon_button(ui, icon, label).clicked() {
+            self.settings.theme = next;
+            ui.ctx().set_theme(next);
+            if let Err(error) = self.settings.save(&self.data_dir) {
+                self.notifier.set(error, true);
+            }
+        }
+    }
+
+    fn draw_header_language_button(&mut self, ui: &mut egui::Ui) {
+        let (code, next) = match i18n::language() {
+            i18n::Lang::Ru => ("RU", i18n::Lang::En),
+            i18n::Lang::En => ("EN", i18n::Lang::Ru),
+        };
+
+        if widgets::small_button(ui, code, ButtonKind::Quiet, true)
+            .on_hover_text(tr("Сменить язык"))
+            .clicked()
+        {
+            i18n::set_language(next);
+            self.settings.language = next.code().to_owned();
+
+            if let Err(error) = self.settings.save(&self.data_dir) {
+                self.notifier.set(error, true);
+            }
+
+            ui.ctx().request_repaint();
+        }
     }
 
     fn draw_status(&mut self, ui: &mut egui::Ui) {

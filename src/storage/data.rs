@@ -925,7 +925,7 @@ mod tests {
         assert_eq!(data.roster.users.len(), 1);
         assert_eq!(data.roster.students.len(), 1);
         assert_eq!(data.roster.students[0].id, id);
-        assert_eq!(data.roster.students[0].group, "ИС-21");
+        assert_eq!(data.roster.students[0].group(), "ИС-21");
         assert_eq!(data.roster.users[0].full_name, "Иван Иванов");
     }
 
@@ -951,8 +951,8 @@ mod tests {
 
         assert_eq!(data.lab.computers.len(), 1);
         assert_eq!(data.lab.computers[0].id, id);
-        assert_eq!(data.lab.computers[0].name, "PC-01");
-        assert_eq!(data.lab.computers[0].room, "101");
+        assert_eq!(data.lab.computers[0].name(), "PC-01");
+        assert_eq!(data.lab.computers[0].room(), "101");
         assert_eq!(data.lab.room_layout.positions[0].computer_id, id);
     }
 
@@ -1044,22 +1044,13 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(data.lab.computers[0].name, "PC-55");
-        assert_eq!(data.lab.computers[0].room, "202");
+        assert_eq!(data.lab.computers[0].name(), "PC-55");
+        assert_eq!(data.lab.computers[0].room(), "202");
         assert_eq!(data.lab.computers[0].max_student(), 3);
-        assert_eq!(
-            data.lab.computers[0].description,
-            Some(String::from("Описание"))
-        );
-        assert_eq!(
-            data.lab.computers[0].inventory_code,
-            Some(String::from("INV-001"))
-        );
-        assert_eq!(
-            data.lab.computers[0].mac,
-            Some(String::from("AA:BB:CC:DD:EE:FF"))
-        );
-        assert_eq!(data.lab.computers[0].ip, Some(String::from("192.168.1.10")));
+        assert_eq!(data.lab.computers[0].description(), Some("Описание"));
+        assert_eq!(data.lab.computers[0].inventory_code(), Some("INV-001"));
+        assert_eq!(data.lab.computers[0].mac(), Some("AA:BB:CC:DD:EE:FF"));
+        assert_eq!(data.lab.computers[0].ip(), Some("192.168.1.10"));
     }
 
     #[test]
@@ -1091,7 +1082,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(data.roster.users[0].full_name, "Пётр Петров");
-        assert_eq!(data.roster.students[0].group, "ИС-22");
+        assert_eq!(data.roster.students[0].group(), "ИС-22");
     }
 
     #[test]
@@ -1124,7 +1115,7 @@ mod tests {
         );
 
         assert_eq!(data.roster.users[0].full_name, "Иван Иванов");
-        assert_eq!(data.roster.students[0].group, "ИС-21");
+        assert_eq!(data.roster.students[0].group(), "ИС-21");
     }
 
     #[test]
@@ -1158,7 +1149,7 @@ mod tests {
             Some(String::from("+79990000000"))
         );
 
-        let task = data.roster.students[0].task.as_ref().unwrap();
+        let task = data.roster.students[0].task().unwrap();
         assert_eq!(task.title, "Новая задача");
         assert_eq!(task.status, TaskStatus::Done);
         assert_eq!(task.deadline, Some(jiff::civil::date(2027, 1, 31)));
@@ -1166,7 +1157,7 @@ mod tests {
             task.redmine_url,
             Some(Url::parse("https://redmine.example.com/issues/7").unwrap())
         );
-        assert_eq!(data.roster.students[0].repositories.len(), 2);
+        assert_eq!(data.roster.students[0].repositories().len(), 2);
     }
 
     #[test]
@@ -1196,7 +1187,7 @@ mod tests {
             data.roster.users[0].email,
             Some(String::from("ivan@example.com"))
         );
-        assert_eq!(data.roster.students[0].group, "ИС-21");
+        assert_eq!(data.roster.students[0].group(), "ИС-21");
     }
 
     #[test]
@@ -1220,8 +1211,8 @@ mod tests {
         .unwrap();
 
         assert_eq!(data.roster.users[0].email, None);
-        assert!(data.roster.students[0].task.is_none());
-        assert!(data.roster.students[0].repositories.is_empty());
+        assert!(data.roster.students[0].task().is_none());
+        assert!(data.roster.students[0].repositories().is_empty());
     }
 
     #[test]
@@ -1232,7 +1223,7 @@ mod tests {
         data.unassign(id, now()).unwrap();
         data.assign(id, ComputerId::new(5), later()).unwrap();
 
-        assert_eq!(data.roster.students[0].last_visit, Some(later()));
+        assert_eq!(data.roster.students[0].last_visit(), Some(later()));
     }
 
     #[test]
@@ -1242,7 +1233,7 @@ mod tests {
 
         data.unassign(id, later()).unwrap();
 
-        assert_eq!(data.roster.students[0].last_exit, Some(later()));
+        assert_eq!(data.roster.students[0].last_exit(), Some(later()));
     }
 
     #[test]
@@ -1251,7 +1242,7 @@ mod tests {
 
         data.toggle_computer(ComputerId::new(5), later()).unwrap();
 
-        assert_eq!(data.roster.students[0].last_exit, Some(later()));
+        assert_eq!(data.roster.students[0].last_exit(), Some(later()));
     }
 
     #[test]

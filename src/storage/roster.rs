@@ -126,7 +126,7 @@ impl Roster {
             }
 
             if student
-                .task
+                .task()
                 .as_ref()
                 .is_some_and(|task| task.title.trim().is_empty())
             {
@@ -343,7 +343,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(roster.user(UserId(2)).unwrap().full_name, "Пётр Сидоров");
-        assert_eq!(roster.student(StudentId(1)).unwrap().group, "ИС-23");
+        assert_eq!(roster.student(StudentId(1)).unwrap().group(), "ИС-23");
     }
 
     #[test]

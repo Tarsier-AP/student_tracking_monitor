@@ -28,12 +28,12 @@ impl ComputerAvailability {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Computer {
     pub id: ComputerId,
-    pub name: String,
-    pub description: Option<String>,
-    pub inventory_code: Option<String>,
-    pub mac: Option<String>,
-    pub ip: Option<String>,
-    pub room: String,
+    name: String,
+    description: Option<String>,
+    inventory_code: Option<String>,
+    mac: Option<String>,
+    ip: Option<String>,
+    room: String,
     availability: ComputerAvailability,
     max_student: usize,
     current_students: Vec<StudentId>,
@@ -221,6 +221,30 @@ impl Computer {
 
     pub fn availability(&self) -> ComputerAvailability {
         self.availability
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn room(&self) -> &str {
+        &self.room
+    }
+
+    pub fn description(&self) -> Option<&str> {
+        self.description.as_deref()
+    }
+
+    pub fn inventory_code(&self) -> Option<&str> {
+        self.inventory_code.as_deref()
+    }
+
+    pub fn mac(&self) -> Option<&str> {
+        self.mac.as_deref()
+    }
+
+    pub fn ip(&self) -> Option<&str> {
+        self.ip.as_deref()
     }
 
     pub fn max_student(&self) -> usize {

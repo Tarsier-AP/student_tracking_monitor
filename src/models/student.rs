@@ -65,12 +65,12 @@ pub struct Task {
 pub struct Student {
     pub id: StudentId,
     pub user_id: UserId,
-    pub group: String,
+    group: String,
     presence_status: PresenceStatus,
-    pub task: Option<Task>,
-    pub repositories: Vec<Url>,
-    pub last_visit: Option<Timestamp>,
-    pub last_exit: Option<Timestamp>,
+    task: Option<Task>,
+    repositories: Vec<Url>,
+    last_visit: Option<Timestamp>,
+    last_exit: Option<Timestamp>,
     is_archived: bool,
 }
 
@@ -113,6 +113,26 @@ impl Student {
 
     pub fn presence_status(&self) -> PresenceStatus {
         self.presence_status
+    }
+
+    pub fn group(&self) -> &str {
+        &self.group
+    }
+
+    pub fn task(&self) -> Option<&Task> {
+        self.task.as_ref()
+    }
+
+    pub fn repositories(&self) -> &[Url] {
+        &self.repositories
+    }
+
+    pub fn last_visit(&self) -> Option<Timestamp> {
+        self.last_visit
+    }
+
+    pub fn last_exit(&self) -> Option<Timestamp> {
+        self.last_exit
     }
 
     pub fn is_archived(&self) -> bool {

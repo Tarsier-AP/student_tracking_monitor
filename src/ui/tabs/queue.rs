@@ -3,9 +3,20 @@ use eframe::egui::RichText;
 
 use super::Tab;
 use crate::i18n::tr;
+use crate::models::student::TaskStatus;
+use crate::models::{PresenceStatus, StudentId};
 use crate::ui::ClassroomManager;
-use crate::ui::theme::palette;
+use crate::ui::theme::{Palette, palette};
 use crate::ui::widgets::{self, ButtonKind};
+
+struct QueueStudentView {
+    position: usize,
+    name: String,
+    group: String,
+    presence: PresenceStatus,
+    task_title: Option<String>,
+    task_status: Option<TaskStatus>,
+}
 
 impl ClassroomManager {
     pub(crate) fn draw_queue(&mut self, ui: &mut egui::Ui) {
@@ -52,7 +63,11 @@ impl ClassroomManager {
                     .data()
                     .student(*id)
                     .map(|student| {
-                        format!("{} · {}", student.group, student.presence_status().label())
+                        format!(
+                            "{} · {}",
+                            student.group(),
+                            student.presence_status().label()
+                        )
                     })
                     .unwrap_or_else(|| tr("нет данных").to_owned());
 
@@ -112,39 +127,62 @@ impl ClassroomManager {
             return;
         };
 
-        if self.session.data().student(student_id).is_none() {
+        let Some(view) = self.queue_student_view(student_id, position) else {
             self.selection.selected_student = None;
             return;
-        }
+        };
 
-        let student = self
-            .session
-            .data()
-            .student(student_id)
-            .expect("student checked above");
+        self.draw_queue_student(ui, palette, &view);
+    }
 
-        let name = self
-            .session
-            .data()
+    fn queue_student_view(
+        &self,
+        student_id: StudentId,
+        position: usize,
+    ) -> Option<QueueStudentView> {
+        let data = self.session.data();
+        let student = data.student(student_id)?;
+
+        let name = data
             .student_names()
             .get(&student_id)
             .copied()
             .unwrap_or(tr("Без имени"))
             .to_owned();
-        let group = student.group.clone();
+        let group = student.group().to_owned();
         let presence = student.presence_status();
-        let task_title = student.task.as_ref().map(|task| task.title.clone());
-        let task_status = student.task.as_ref().map(|task| task.status);
+        let task_title = student.task().map(|task| task.title.clone());
+        let task_status = student.task().map(|task| task.status);
 
-        ui.label(RichText::new(&name).size(19.0).strong().color(palette.text));
-        ui.label(RichText::new(&group).size(13.0).color(palette.secondary));
+        Some(QueueStudentView {
+            position,
+            name,
+            group,
+            presence,
+            task_title,
+            task_status,
+        })
+    }
+
+    fn draw_queue_student(&mut self, ui: &mut egui::Ui, palette: Palette, view: &QueueStudentView) {
+        ui.label(
+            RichText::new(&view.name)
+                .size(19.0)
+                .strong()
+                .color(palette.text),
+        );
+        ui.label(
+            RichText::new(&view.group)
+                .size(13.0)
+                .color(palette.secondary),
+        );
         ui.add_space(4.0);
-        widgets::status_line(ui, palette.amber, presence.label());
+        widgets::status_line(ui, palette.amber, view.presence.label());
 
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new(format!("#{}", position + 1))
+                RichText::new(format!("#{}", view.position + 1))
                     .monospace()
                     .size(24.0)
                     .color(palette.text),
@@ -156,11 +194,30 @@ impl ClassroomManager {
             );
         });
 
+        Self::draw_queue_task(ui, view, palette);
+
+        ui.add_space(16.0);
+        ui.horizontal_wrapped(|ui| {
+            if widgets::small_button(ui, tr("Открыть профиль"), ButtonKind::Secondary, true)
+                .clicked()
+            {
+                self.tab = Tab::Students;
+            }
+
+            if widgets::small_button(ui, tr("Убрать из очереди"), ButtonKind::Quiet, true).clicked()
+            {
+                let result = self.dequeue_selected();
+                self.report(result, tr("Студент убран из очереди"));
+            }
+        });
+    }
+
+    fn draw_queue_task(ui: &mut egui::Ui, view: &QueueStudentView, palette: Palette) {
         widgets::section_title(ui, tr("Задание"));
-        match task_title {
+        match &view.task_title {
             Some(title) => {
                 ui.label(RichText::new(title).size(14.0).color(palette.text));
-                if let Some(status) = task_status {
+                if let Some(status) = view.task_status {
                     ui.add_space(2.0);
                     ui.label(
                         RichText::new(status.label())
@@ -177,20 +234,5 @@ impl ClassroomManager {
                 );
             }
         }
-
-        ui.add_space(16.0);
-        ui.horizontal_wrapped(|ui| {
-            if widgets::small_button(ui, tr("Открыть профиль"), ButtonKind::Secondary, true)
-                .clicked()
-            {
-                self.tab = Tab::Students;
-            }
-
-            if widgets::small_button(ui, tr("Убрать из очереди"), ButtonKind::Quiet, true).clicked()
-            {
-                let result = self.dequeue_selected();
-                self.report(result, tr("Студент убран из очереди"));
-            }
-        });
     }
 }

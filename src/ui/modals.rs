@@ -340,7 +340,7 @@ impl ClassroomManager {
                     .session
                     .data()
                     .computer(id)
-                    .map(|computer| computer.name.clone())
+                    .map(|computer| computer.name().to_owned())
                     .unwrap_or_else(|| tr("компьютер").to_owned());
                 let message = trf("{0} будет удалён без возможности восстановления.", &[&name]);
                 (

@@ -117,23 +117,23 @@ impl<'a> MapView<'a> {
         let state = ComputerState::of(computer);
         let mut text = format!(
             "{} · {} · {} · {}/{}",
-            computer.name,
-            computer.room,
+            computer.name(),
+            computer.room(),
             state.label(),
             computer.students().len(),
             computer.max_student()
         );
 
-        if let Some(code) = &computer.inventory_code {
+        if let Some(code) = &computer.inventory_code() {
             text.push('\n');
             text.push_str(&trf("инв. {0}", &[code]));
         }
 
-        if let Some(mac) = &computer.mac {
+        if let Some(mac) = &computer.mac() {
             text.push_str(&format!("\nMAC {mac}"));
         }
 
-        if let Some(ip) = &computer.ip {
+        if let Some(ip) = &computer.ip() {
             text.push_str(&format!("\nIP {ip}"));
         }
 
@@ -144,7 +144,7 @@ impl<'a> MapView<'a> {
 
             let name = self.names.get(student_id).copied().unwrap_or("");
 
-            match &student.task {
+            match student.task() {
                 Some(task) => text.push_str(&format!(
                     "\n{name} — {} ({})",
                     task.title,
@@ -401,12 +401,12 @@ impl ClassroomManager {
             };
 
             ComputerCard {
-                name: computer.name.clone(),
-                room: computer.room.clone(),
-                description: computer.description.clone(),
-                inventory_code: computer.inventory_code.clone(),
-                mac: computer.mac.clone(),
-                ip: computer.ip.clone(),
+                name: computer.name().to_owned(),
+                room: computer.room().to_owned(),
+                description: computer.description().map(str::to_owned),
+                inventory_code: computer.inventory_code().map(str::to_owned),
+                mac: computer.mac().map(str::to_owned),
+                ip: computer.ip().map(str::to_owned),
                 occupied: computer.students().len(),
                 max: computer.max_student(),
                 availability: computer.availability(),
@@ -633,7 +633,7 @@ fn draw_tile(
     painter.text(
         egui::pos2(rect.left() + 12.0, rect.top() + 10.0),
         Align2::LEFT_TOP,
-        &computer.name,
+        computer.name(),
         FontId::proportional(13.0),
         palette.text,
     );
