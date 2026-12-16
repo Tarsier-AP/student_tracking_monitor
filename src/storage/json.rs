@@ -1,3 +1,4 @@
+#[cfg(test)]
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::fs::{self, OpenOptions};
@@ -18,6 +19,7 @@ fn sibling_path(path: &Path, suffix: &str) -> PathBuf {
     ))
 }
 
+#[cfg(test)]
 pub fn save_json<T: Serialize>(path: &Path, data: &T) -> Result<(), Box<dyn std::error::Error>> {
     let json = serde_json::to_vec_pretty(data)?;
     write_bytes_atomic(path, &json)

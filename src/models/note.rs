@@ -2,6 +2,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::UserId;
+use super::error::DomainError;
 use crate::i18n::{tr, trf};
 
 id_type!(MessageId);
@@ -25,15 +26,15 @@ impl Note {
         sent_to: UserId,
         message: String,
         created_at: Timestamp,
-    ) -> Result<Self, String> {
-        let limit = MAX_MESSAGE_LEN.to_string();
-
+    ) -> Result<Self, DomainError> {
         if message.trim().is_empty() {
-            return Err(tr("Заметка не может быть пустой").to_owned());
+            return Err(DomainError::EmptyNoteMessage);
         }
 
         if message.chars().count() > MAX_MESSAGE_LEN {
-            return Err(trf("Сообщение длиннее {0} символов", &[&limit]));
+            return Err(DomainError::NoteMessageTooLong {
+                max: MAX_MESSAGE_LEN,
+            });
         }
 
         Ok(Self {
@@ -46,13 +47,15 @@ impl Note {
         })
     }
 
-    pub fn edit(&mut self, message: String, edited_at: Timestamp) -> Result<(), String> {
+    pub fn edit(&mut self, message: String, edited_at: Timestamp) -> Result<(), DomainError> {
         if message.trim().is_empty() {
-            return Err(String::from("Заметка не может быть пустой"));
+            return Err(DomainError::EmptyNoteMessage);
         }
 
         if message.chars().count() > MAX_MESSAGE_LEN {
-            return Err(format!("Сообщение длиннее {MAX_MESSAGE_LEN} символов"));
+            return Err(DomainError::NoteMessageTooLong {
+                max: MAX_MESSAGE_LEN,
+            });
         }
 
         self.message = message;
@@ -94,7 +97,7 @@ impl NoteBook {
         sent_to: UserId,
         message: String,
         created_at: Timestamp,
-    ) -> Result<MessageId, String> {
+    ) -> Result<MessageId, DomainError> {
         let id = MessageId(
             self.next_note_id
                 .max(self.notes.last().map_or(0, |note| note.id.0))
@@ -113,8 +116,8 @@ impl NoteBook {
         id: MessageId,
         message: String,
         edited_at: Timestamp,
-    ) -> Result<(), String> {
-        let index = self.index(id).ok_or(tr("Заметка не найдена"))?;
+    ) -> Result<(), DomainError> {
+        let index = self.index(id).ok_or(DomainError::NoteNotFound)?;
         self.notes[index].edit(message, edited_at)
     }
 

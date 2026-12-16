@@ -15,6 +15,7 @@ macro_rules! id_type {
 pub const MAX_TEXT_LEN: usize = 256;
 
 pub mod computer;
+pub mod error;
 pub mod note;
 pub mod queue;
 pub mod room_layout;
@@ -32,3 +33,5 @@ pub use room_layout::{ComputerPosition, RoomLayout};
 pub use student::{PresenceStatus, Student, StudentDetails, StudentId};
 
 pub use user::{Role, User, UserId};
+
+pub use error::DomainError;

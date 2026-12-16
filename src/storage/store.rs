@@ -1,7 +1,4 @@
-use std::path::PathBuf;
-
 use crate::storage::data::AppData;
-use crate::storage::json::{load_json_or_default, save_json};
 
 pub trait ClassroomStore {
     fn load(&mut self) -> Result<AppData, String>;
@@ -10,30 +7,6 @@ pub trait ClassroomStore {
 
     fn take_notice(&mut self) -> Option<String> {
         None
-    }
-}
-
-pub struct JsonFileStore {
-    path: PathBuf,
-}
-
-impl JsonFileStore {
-    pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
-    }
-}
-
-impl ClassroomStore for JsonFileStore {
-    fn load(&mut self) -> Result<AppData, String> {
-        load_json_or_default(&self.path).map_err(|error| error.to_string())
-    }
-
-    fn save(&mut self, data: &AppData) -> Result<(), String> {
-        save_json(&self.path, data).map_err(|error| error.to_string())
-    }
-
-    fn location(&self) -> String {
-        self.path.display().to_string()
     }
 }
 

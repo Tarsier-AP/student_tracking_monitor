@@ -7,8 +7,8 @@ use jiff::Timestamp;
 use crate::logic::assignment;
 use crate::models::note::MessageId;
 use crate::models::{
-    Computer, ComputerDetails, ComputerId, Note, NoteBook, PresenceStatus, Role, Student,
-    StudentDetails, StudentId, UserId, WaitingQueue,
+    Computer, ComputerDetails, ComputerId, DomainError, Note, NoteBook, PresenceStatus, Role,
+    Student, StudentDetails, StudentId, UserId, WaitingQueue,
 };
 
 use super::lab::Lab;
@@ -468,7 +468,19 @@ impl AppData {
             return Err(tr("Получатель в архиве").into());
         }
 
-        self.notebook.add(sent_by, sent_to, message, created_at)
+        self.notebook
+            .add(sent_by, sent_to, message, created_at)
+            .map_err(Self::note_error)
+    }
+
+    fn note_error(error: DomainError) -> String {
+        match error {
+            DomainError::EmptyNoteMessage => tr("Заметка не может быть пустой").to_owned(),
+            DomainError::NoteMessageTooLong { max } => {
+                trf("Сообщение длиннее {0} символов", &[&max.to_string()])
+            }
+            DomainError::NoteNotFound => tr("Заметка не найдена").to_owned(),
+        }
     }
 
     pub fn edit_note(
@@ -486,7 +498,9 @@ impl AppData {
             return Err(tr("Редактировать заметку может только автор").into());
         }
 
-        self.notebook.edit(id, message, edited_at)
+        self.notebook
+            .edit(id, message, edited_at)
+            .map_err(Self::note_error)
     }
 
     pub fn can_edit_note(&self, note: &Note) -> bool {

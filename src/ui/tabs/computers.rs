@@ -22,6 +22,8 @@ struct ComputerView {
     archived: bool,
 }
 
+type StudentEntry = (StudentId, String);
+
 impl ClassroomManager {
     pub(crate) fn draw_computers(&mut self, ui: &mut eframe::egui::Ui) {
         let palette = palette(ui.ctx());
@@ -385,7 +387,7 @@ impl ClassroomManager {
     fn seating_lists(
         &self,
         computer_id: ComputerId,
-    ) -> Option<(Vec<(StudentId, String)>, Vec<(StudentId, String)>)> {
+    ) -> Option<(Vec<StudentEntry>, Vec<StudentEntry>)> {
         let data = self.session.data();
         let computer = data.computer(computer_id)?;
 
@@ -429,7 +431,7 @@ impl ClassroomManager {
         ui: &mut eframe::egui::Ui,
         palette: Palette,
         computer_id: ComputerId,
-        seated: &[(StudentId, String)],
+        seated: &[StudentEntry],
     ) {
         widgets::section_title(ui, tr("За компьютером"));
         if seated.is_empty() {
@@ -463,7 +465,7 @@ impl ClassroomManager {
         ui: &mut eframe::egui::Ui,
         palette: Palette,
         computer_id: ComputerId,
-        eligible: &[(StudentId, String)],
+        eligible: &[StudentEntry],
     ) {
         widgets::section_title(ui, tr("Посадить студента"));
         if eligible.is_empty() {

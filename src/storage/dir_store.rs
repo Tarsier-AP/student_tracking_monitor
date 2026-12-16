@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use crate::i18n::trf;
 use crate::models::{Computer, NoteBook, RoomLayout, Student, User, UserId, WaitingQueue};
 use crate::storage::data::AppData;
-use crate::storage::json::write_bytes_atomic;
-use crate::storage::store::{ClassroomStore, JsonFileStore};
+use crate::storage::json::{load_json_or_default, write_bytes_atomic};
+use crate::storage::store::ClassroomStore;
 
 const PEOPLE_FILE: &str = "people.json";
 const LAB_FILE: &str = "lab.json";
@@ -172,9 +172,8 @@ impl JsonDirStore {
     }
 
     fn migrate_from(&mut self, legacy: &Path) -> Result<PathBuf, String> {
-        let data = JsonFileStore::new(legacy)
-            .load()
-            .and_then(AppData::finish_load)?;
+        let data = load_json_or_default::<AppData>(legacy).map_err(|error| error.to_string())?;
+        let data = data.finish_load()?;
 
         #[rustfmt::skip]
          fs::create_dir_all(&self.dir).map_err(|error| trf("Не удалось создать {0}: {1}", &[
