@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use crate::i18n::{tr, trf};
 use crate::models::student::TaskStatus;
 use crate::models::{PresenceStatus, Role, StudentId, UserId};
-use crate::ui::theme::palette;
+use crate::ui::theme::{Palette, palette};
 use crate::ui::widgets::{self, ButtonKind};
 use crate::ui::{ClassroomManager, CreateForm};
 
@@ -36,13 +36,36 @@ impl ClassroomManager {
         let active = self
             .session
             .data()
-            .roster
-            .students
+            .roster()
+            .students()
             .iter()
             .filter(|student| !student.is_archived())
             .count();
-        let archived = self.session.data().roster.students.len() - active;
+        let archived = self.session.data().roster().students().len() - active;
 
+        self.draw_students_header(ui, palette, active, archived);
+
+        ui.add_space(8.0);
+        widgets::divider(ui);
+        ui.add_space(4.0);
+
+        ui.add(
+            egui::TextEdit::singleline(&mut self.filters.student_search)
+                .hint_text(tr("Поиск по имени или группе"))
+                .desired_width(f32::INFINITY),
+        );
+
+        let items = self.student_list_items(palette);
+        self.draw_student_list(ui, items);
+    }
+
+    fn draw_students_header(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: Palette,
+        active: usize,
+        archived: usize,
+    ) {
         ui.horizontal(|ui| {
             ui.label(RichText::new(tr("Студенты")).size(18.0).color(palette.text));
             ui.label(
@@ -73,23 +96,17 @@ impl ClassroomManager {
                     .color(palette.muted),
             );
         }
+    }
 
-        ui.add_space(8.0);
-        widgets::divider(ui);
-        ui.add_space(4.0);
-
-        ui.add(
-            egui::TextEdit::singleline(&mut self.filters.student_search)
-                .hint_text(tr("Поиск по имени или группе"))
-                .desired_width(f32::INFINITY),
-        );
-
+    fn student_list_items(
+        &self,
+        palette: Palette,
+    ) -> Vec<(StudentId, String, String, egui::Color32)> {
         let names = self.session.data().student_names();
-        let items: Vec<(StudentId, String, String, egui::Color32)> = self
-            .session
+        self.session
             .data()
-            .roster
-            .students
+            .roster()
+            .students()
             .iter()
             .filter(|student| {
                 if !self.filters.show_archived && student.is_archived() {
@@ -122,8 +139,14 @@ impl ClassroomManager {
                     widgets::presence_led(palette, presence),
                 )
             })
-            .collect();
+            .collect()
+    }
 
+    fn draw_student_list(
+        &mut self,
+        ui: &mut egui::Ui,
+        items: Vec<(StudentId, String, String, egui::Color32)>,
+    ) {
         if items.is_empty() {
             if self.filters.student_search.trim().is_empty() {
                 widgets::empty_state(
@@ -182,6 +205,17 @@ impl ClassroomManager {
             return;
         };
 
+        Self::draw_student_header(ui, &view, palette);
+        self.draw_student_actions(ui, &view, student_id);
+        Self::draw_student_task(ui, &view, palette);
+        Self::draw_student_contacts(ui, &view);
+        Self::draw_student_repositories(ui, &view, palette);
+        Self::draw_student_activity(ui, &view);
+
+        self.draw_notes(ui, view.user_id);
+    }
+
+    fn draw_student_header(ui: &mut egui::Ui, view: &StudentView, palette: Palette) {
         ui.label(
             RichText::new(&view.name)
                 .size(19.0)
@@ -206,7 +240,14 @@ impl ClassroomManager {
                     .color(palette.muted),
             );
         }
+    }
 
+    fn draw_student_actions(
+        &mut self,
+        ui: &mut egui::Ui,
+        view: &StudentView,
+        student_id: StudentId,
+    ) {
         ui.add_space(12.0);
         ui.horizontal_wrapped(|ui| {
             if self.session.data().can_enqueue(student_id)
@@ -264,7 +305,9 @@ impl ClassroomManager {
                 self.forms.delete_target = Some(crate::ui::DeleteTarget::Student(student_id));
             }
         });
+    }
 
+    fn draw_student_task(ui: &mut egui::Ui, view: &StudentView, palette: Palette) {
         widgets::section_title(ui, tr("Задание"));
         match &view.task_title {
             Some(title) => {
@@ -294,7 +337,9 @@ impl ClassroomManager {
                 );
             }
         }
+    }
 
+    fn draw_student_contacts(ui: &mut egui::Ui, view: &StudentView) {
         widgets::section_title(ui, tr("Контакты"));
         let contacts = vec![
             (
@@ -308,7 +353,9 @@ impl ClassroomManager {
         ];
 
         widgets::label_value_grid(ui, "student_contacts", &contacts, 72.0);
+    }
 
+    fn draw_student_repositories(ui: &mut egui::Ui, view: &StudentView, palette: Palette) {
         widgets::section_title(ui, tr("Репозитории"));
         if view.repositories.is_empty() {
             ui.label(
@@ -324,20 +371,20 @@ impl ClassroomManager {
                 ));
             }
         }
+    }
 
+    fn draw_student_activity(ui: &mut egui::Ui, view: &StudentView) {
         widgets::section_title(ui, tr("Активность"));
         widgets::detail(ui, tr("Последний вход"), &view.last_visit);
         widgets::detail(ui, tr("Последний выход"), &view.last_exit);
-
-        self.draw_notes(ui, view.user_id);
     }
 
     fn student_view(&self, student_id: StudentId) -> Option<StudentView> {
         let data = self.session.data();
         let student = data.student(student_id)?;
         let user = data
-            .roster
-            .users
+            .roster()
+            .users()
             .iter()
             .find(|user| user.id == student.user_id)?;
         let task = student.task.as_ref();
@@ -386,17 +433,23 @@ impl ClassroomManager {
         let palette = palette(ui.ctx());
         widgets::section_title(ui, tr("Заметки"));
 
+        let authors = self.draw_note_author(ui, palette);
+        self.draw_note_list(ui, recipient, palette);
+        self.draw_note_composer(ui, recipient, &authors);
+    }
+
+    fn draw_note_author(&mut self, ui: &mut egui::Ui, palette: Palette) -> Vec<(UserId, String)> {
         let authors: Vec<(UserId, String)> = self
             .session
             .data()
-            .roster
-            .users
+            .roster()
+            .users()
             .iter()
             .filter(|user| !user.is_archived && user.role != Role::Student)
             .map(|user| (user.id, user.full_name.clone()))
             .collect();
 
-        let current = self.session.data().current_user;
+        let current = self.session.data().current_user();
         let selected_name = current
             .and_then(|id| authors.iter().find(|(author, _)| *author == id))
             .map(|(_, name)| name.as_str())
@@ -436,11 +489,15 @@ impl ClassroomManager {
             }
         }
 
+        authors
+    }
+
+    fn draw_note_list(&mut self, ui: &mut egui::Ui, recipient: UserId, palette: Palette) {
         let names: HashMap<UserId, &str> = self
             .session
             .data()
-            .roster
-            .users
+            .roster()
+            .users()
             .iter()
             .map(|user| (user.id, user.full_name.as_str()))
             .collect();
@@ -497,13 +554,20 @@ impl ClassroomManager {
         if let Some((id, message)) = edit {
             self.start_note_edit(id, message);
         }
+    }
 
+    fn draw_note_composer(
+        &mut self,
+        ui: &mut egui::Ui,
+        recipient: UserId,
+        authors: &[(UserId, String)],
+    ) {
         ui.add_space(10.0);
         widgets::field_multiline(ui, tr("Новая заметка"), &mut self.forms.note_text, 3);
 
         let can_add = authors
             .iter()
-            .any(|(id, _)| Some(*id) == self.session.data().current_user)
+            .any(|(id, _)| Some(*id) == self.session.data().current_user())
             && !self.forms.note_text.trim().is_empty();
 
         if widgets::small_button(ui, tr("Добавить заметку"), ButtonKind::Primary, can_add).clicked()

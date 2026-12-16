@@ -1,18 +1,18 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use crate::models::student::{parse_repositories, parse_task};
 use crate::models::{PresenceStatus, Role, Student, StudentDetails, StudentId, User, UserId};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Roster {
-    pub users: Vec<User>,
-    pub students: Vec<Student>,
-    pub(crate) next_user_id: u64,
-    pub(crate) next_student_id: u64,
+    pub(super) users: Vec<User>,
+    pub(super) students: Vec<Student>,
+    pub(super) next_user_id: u64,
+    pub(super) next_student_id: u64,
 }
 
 impl Roster {
@@ -51,8 +51,16 @@ impl Roster {
             .ok()
     }
 
+    pub fn users(&self) -> &[User] {
+        &self.users
+    }
+
     pub fn student(&self, id: StudentId) -> Option<&Student> {
         self.student_index(id).map(|index| &self.students[index])
+    }
+
+    pub fn students(&self) -> &[Student] {
+        &self.students
     }
 
     pub fn student_mut(&mut self, id: StudentId) -> Option<&mut Student> {
@@ -81,6 +89,55 @@ impl Roster {
                 )
             })
             .collect()
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        let user_ids: HashSet<UserId> = self.users.iter().map(|user| user.id).collect();
+
+        if user_ids.len() != self.users.len() {
+            return Err(tr("Пользователи с одинаковым id").to_owned());
+        }
+
+        for pair in self.users.windows(2) {
+            if pair[0].id.0 >= pair[1].id.0 {
+                return Err(tr("Пользователи с невозрастающим id").to_owned());
+            }
+        }
+
+        let student_ids: HashSet<StudentId> =
+            self.students.iter().map(|student| student.id).collect();
+
+        if student_ids.len() != self.students.len() {
+            return Err(tr("Студенты с одинаковым id").to_owned());
+        }
+
+        for pair in self.students.windows(2) {
+            if pair[0].id.0 >= pair[1].id.0 {
+                return Err(tr("Студенты с невозрастающим id").to_owned());
+            }
+        }
+
+        for student in &self.students {
+            if !user_ids.contains(&student.user_id) {
+                #[rustfmt::skip]
+                return Err(trf("У студента {0} нет пользователя", &[
+                    &student.id.0.to_string(),
+                ]));
+            }
+
+            if student
+                .task
+                .as_ref()
+                .is_some_and(|task| task.title.trim().is_empty())
+            {
+                #[rustfmt::skip]
+                return Err(trf("У студента {0} пустое задание", &[
+                    &student.id.0.to_string(),
+                ]));
+            }
+        }
+
+        Ok(())
     }
 
     // MARK: Creation

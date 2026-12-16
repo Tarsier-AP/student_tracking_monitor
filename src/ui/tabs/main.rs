@@ -67,15 +67,15 @@ impl<'a> MapView<'a> {
     fn build(manager: &'a ClassroomManager) -> Self {
         let data = manager.session.data();
         let computers: HashMap<ComputerId, &Computer> = data
-            .lab
-            .computers
+            .lab()
+            .computers()
             .iter()
             .map(|computer| (computer.id, computer))
             .collect();
 
         let students: HashMap<StudentId, &Student> = data
-            .roster
-            .students
+            .roster()
+            .students()
             .iter()
             .map(|student| (student.id, student))
             .collect();
@@ -85,7 +85,7 @@ impl<'a> MapView<'a> {
         let mut columns = 1;
         let mut rows = 1;
 
-        for position in &data.lab.room_layout.positions {
+        for position in &data.lab().room_layout().positions {
             let Some(computer) = computers.get(&position.computer_id).copied() else {
                 continue;
             };
@@ -173,6 +173,15 @@ struct ComputerCard {
     availability: ComputerAvailability,
 }
 
+struct RailStats {
+    total_seats: usize,
+    occupied: usize,
+    offline: usize,
+    maintenance: usize,
+    queue_len: usize,
+    preview: String,
+}
+
 impl ClassroomManager {
     pub(crate) fn draw_main(&mut self, ui: &mut egui::Ui) {
         let rail_width = 300.0;
@@ -205,8 +214,8 @@ impl ClassroomManager {
         let active = self
             .session
             .data()
-            .lab
-            .computers
+            .lab()
+            .computers()
             .iter()
             .filter(|computer| !computer.is_archived())
             .count();
@@ -245,7 +254,7 @@ impl ClassroomManager {
         if let Some((computer_id, grid_x, grid_y)) = moved {
             let result = self
                 .session
-                .change(|data| data.lab.move_position(computer_id, grid_x, grid_y));
+                .change(|data| data.move_computer(computer_id, grid_x, grid_y));
             self.report(result, tr("Компьютер перемещён"));
         }
 
@@ -255,63 +264,22 @@ impl ClassroomManager {
 
     fn draw_summary_rail(&mut self, ui: &mut egui::Ui) {
         let palette = palette(ui.ctx());
-
-        let mut total_seats = 0;
-        let mut occupied = 0;
-        let mut offline = 0;
-        let mut maintenance = 0;
-
-        let (queue_len, preview) = {
-            let data = self.session.data();
-
-            for computer in data
-                .lab
-                .computers
-                .iter()
-                .filter(|computer| !computer.is_archived())
-            {
-                total_seats += computer.max_student();
-                occupied += computer.students().len();
-
-                match computer.availability() {
-                    ComputerAvailability::Offline => offline += 1,
-                    ComputerAvailability::Maintenance => maintenance += 1,
-                    ComputerAvailability::Online => {}
-                }
-            }
-
-            let queue_len = data.queue.len();
-            let names = data.student_names();
-            let names: Vec<&str> = data
-                .queue
-                .iter()
-                .take(3)
-                .map(|id| names.get(id).copied().unwrap_or("—"))
-                .collect();
-
-            let preview = if names.is_empty() {
-                tr("никого").to_owned()
-            } else {
-                names.join(", ")
-            };
-
-            (queue_len, preview)
-        };
+        let stats = self.rail_stats();
 
         ui.label(RichText::new(tr("Сводка")).size(13.0).color(palette.muted));
-        let free_seats = total_seats.saturating_sub(occupied).to_string();
+        let free_seats = stats.total_seats.saturating_sub(stats.occupied).to_string();
         ui.add_space(8.0);
 
         widgets::stat_card(
             ui,
             ui.available_width(),
             tr("Занятые места"),
-            &format!("{occupied}/{total_seats}"),
+            &format!("{}/{}", stats.occupied, stats.total_seats),
             &trf("свободно {0}", &[&free_seats]),
-            Some(if total_seats == 0 {
+            Some(if stats.total_seats == 0 {
                 0.0
             } else {
-                occupied as f32 / total_seats as f32
+                stats.occupied as f32 / stats.total_seats as f32
             }),
         );
         ui.add_space(10.0);
@@ -320,25 +288,74 @@ impl ClassroomManager {
             ui,
             ui.available_width(),
             tr("Очередь"),
-            &queue_len.to_string(),
-            &preview,
+            &stats.queue_len.to_string(),
+            &stats.preview,
             None,
         );
-        let off = offline.to_string();
-        let maint = maintenance.to_string();
+        let off = stats.offline.to_string();
+        let maint = stats.maintenance.to_string();
         ui.add_space(10.0);
 
         widgets::stat_card(
             ui,
             ui.available_width(),
             tr("Недоступно"),
-            &(offline + maintenance).to_string(),
+            &(stats.offline + stats.maintenance).to_string(),
             &trf("{0} выключено · {1} на обслуживании", &[&off, &maint]),
             None,
         );
 
         ui.add_space(22.0);
         self.draw_selected_card(ui);
+    }
+
+    fn rail_stats(&self) -> RailStats {
+        let mut total_seats = 0;
+        let mut occupied = 0;
+        let mut offline = 0;
+        let mut maintenance = 0;
+
+        let data = self.session.data();
+
+        for computer in data
+            .lab()
+            .computers()
+            .iter()
+            .filter(|computer| !computer.is_archived())
+        {
+            total_seats += computer.max_student();
+            occupied += computer.students().len();
+
+            match computer.availability() {
+                ComputerAvailability::Offline => offline += 1,
+                ComputerAvailability::Maintenance => maintenance += 1,
+                ComputerAvailability::Online => {}
+            }
+        }
+
+        let queue_len = data.queue().len();
+        let names = data.student_names();
+        let names: Vec<&str> = data
+            .queue()
+            .iter()
+            .take(3)
+            .map(|id| names.get(id).copied().unwrap_or("—"))
+            .collect();
+
+        let preview = if names.is_empty() {
+            tr("никого").to_owned()
+        } else {
+            names.join(", ")
+        };
+
+        RailStats {
+            total_seats,
+            occupied,
+            offline,
+            maintenance,
+            queue_len,
+            preview,
+        }
     }
 
     fn draw_selected_card(&mut self, ui: &mut egui::Ui) {
@@ -397,95 +414,120 @@ impl ClassroomManager {
         };
 
         card_frame(palette).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 6.0;
-
-            ui.horizontal(|ui| {
-                led(
-                    ui,
-                    widgets::computer_led(palette, view.availability, view.occupied, view.max),
-                );
-                ui.label(
-                    RichText::new(&view.name)
-                        .size(15.0)
-                        .strong()
-                        .color(palette.text),
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(format!("{}/{}", view.occupied, view.max))
-                            .monospace()
-                            .size(13.0)
-                            .color(palette.secondary),
-                    );
-                });
-            });
-            ui.label(
-                RichText::new(format!("{} · {}", view.room, view.availability.label()))
-                    .size(12.0)
-                    .color(palette.muted),
-            );
-
-            let mut rows = Vec::new();
-            if let Some(code) = view
-                .inventory_code
-                .as_deref()
-                .filter(|code| !code.trim().is_empty())
-            {
-                rows.push((tr("Инвентарный код"), code.to_owned()));
-            }
-            if let Some(mac) = view.mac.as_deref().filter(|mac| !mac.trim().is_empty()) {
-                rows.push(("MAC", mac.to_owned()));
-            }
-            if let Some(ip) = view.ip.as_deref().filter(|ip| !ip.trim().is_empty()) {
-                rows.push(("IP", ip.to_owned()));
-            }
-            if !rows.is_empty() {
-                ui.add_space(4.0);
-                widgets::label_value_grid(ui, "rail_computer_details", &rows, 108.0);
-            }
-
-            if let Some(description) = view
-                .description
-                .as_deref()
-                .filter(|description| !description.trim().is_empty())
-            {
-                ui.add_space(2.0);
-                ui.label(
-                    RichText::new(description)
-                        .size(12.0)
-                        .color(palette.secondary),
-                );
-            }
-
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                let toggle = if view.availability == ComputerAvailability::Online {
-                    tr("Выключить")
-                } else {
-                    tr("Включить")
-                };
-
-                if widgets::small_button(ui, toggle, ButtonKind::Secondary, true).clicked() {
-                    if view.availability == ComputerAvailability::Online && view.occupied > 0 {
-                        self.forms.delete_target =
-                            Some(crate::ui::DeleteTarget::OfflineComputer(computer_id));
-                    } else {
-                        let result = self
-                            .session
-                            .change(|data| data.toggle_computer(computer_id, Timestamp::now()));
-                        self.report(result, tr("Состояние компьютера изменено"));
-                    }
-                }
-
-                if widgets::small_button(ui, tr("Изменить"), ButtonKind::Quiet, true).clicked()
-                {
-                    self.start_computer_edit(computer_id);
-                }
-            });
-
-            self.draw_computer_seating(ui, computer_id);
+            self.draw_selected_card_contents(ui, computer_id, &view, palette);
         });
+    }
+
+    fn draw_selected_card_contents(
+        &mut self,
+        ui: &mut egui::Ui,
+        computer_id: ComputerId,
+        view: &ComputerCard,
+        palette: Palette,
+    ) {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 6.0;
+
+        draw_card_header(ui, view, palette);
+        draw_card_details(ui, view, palette);
+
+        ui.add_space(4.0);
+        self.draw_card_actions(ui, computer_id, view);
+        self.draw_computer_seating(ui, computer_id);
+    }
+
+    fn draw_card_actions(
+        &mut self,
+        ui: &mut egui::Ui,
+        computer_id: ComputerId,
+        view: &ComputerCard,
+    ) {
+        ui.horizontal(|ui| {
+            let toggle = if view.availability == ComputerAvailability::Online {
+                tr("Выключить")
+            } else {
+                tr("Включить")
+            };
+
+            if widgets::small_button(ui, toggle, ButtonKind::Secondary, true).clicked() {
+                if view.availability == ComputerAvailability::Online && view.occupied > 0 {
+                    self.forms.delete_target =
+                        Some(crate::ui::DeleteTarget::OfflineComputer(computer_id));
+                } else {
+                    let result = self
+                        .session
+                        .change(|data| data.toggle_computer(computer_id, Timestamp::now()));
+                    self.report(result, tr("Состояние компьютера изменено"));
+                }
+            }
+
+            if widgets::small_button(ui, tr("Изменить"), ButtonKind::Quiet, true).clicked()
+            {
+                self.start_computer_edit(computer_id);
+            }
+        });
+    }
+}
+
+fn draw_card_header(ui: &mut egui::Ui, view: &ComputerCard, palette: Palette) {
+    ui.horizontal(|ui| {
+        led(
+            ui,
+            widgets::computer_led(palette, view.availability, view.occupied, view.max),
+        );
+        ui.label(
+            RichText::new(&view.name)
+                .size(15.0)
+                .strong()
+                .color(palette.text),
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(
+                RichText::new(format!("{}/{}", view.occupied, view.max))
+                    .monospace()
+                    .size(13.0)
+                    .color(palette.secondary),
+            );
+        });
+    });
+    ui.label(
+        RichText::new(format!("{} · {}", view.room, view.availability.label()))
+            .size(12.0)
+            .color(palette.muted),
+    );
+}
+
+fn draw_card_details(ui: &mut egui::Ui, view: &ComputerCard, palette: Palette) {
+    let mut rows = Vec::new();
+    if let Some(code) = view
+        .inventory_code
+        .as_deref()
+        .filter(|code| !code.trim().is_empty())
+    {
+        rows.push((tr("Инвентарный код"), code.to_owned()));
+    }
+    if let Some(mac) = view.mac.as_deref().filter(|mac| !mac.trim().is_empty()) {
+        rows.push(("MAC", mac.to_owned()));
+    }
+    if let Some(ip) = view.ip.as_deref().filter(|ip| !ip.trim().is_empty()) {
+        rows.push(("IP", ip.to_owned()));
+    }
+    if !rows.is_empty() {
+        ui.add_space(4.0);
+        widgets::label_value_grid(ui, "rail_computer_details", &rows, 108.0);
+    }
+
+    if let Some(description) = view
+        .description
+        .as_deref()
+        .filter(|description| !description.trim().is_empty())
+    {
+        ui.add_space(2.0);
+        ui.label(
+            RichText::new(description)
+                .size(12.0)
+                .color(palette.secondary),
+        );
     }
 }
 

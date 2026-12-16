@@ -1,4 +1,3 @@
-use std::cell::{Cell, RefCell};
 use std::fs;
 use std::hash::{DefaultHasher, Hasher};
 use std::io::ErrorKind;
@@ -119,23 +118,23 @@ fn join(parts: Parts) -> AppData {
 
 pub struct JsonDirStore {
     dir: PathBuf,
-    written: RefCell<[Option<u64>; 4]>,
-    notice: RefCell<Option<String>>,
-    backed_up: Cell<bool>,
+    written: [Option<u64>; 4],
+    notice: Option<String>,
+    backed_up: bool,
 }
 
 impl JsonDirStore {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self {
             dir: dir.into(),
-            written: RefCell::new([None, None, None, None]),
-            notice: RefCell::new(None),
-            backed_up: Cell::new(false),
+            written: [None; 4],
+            notice: None,
+            backed_up: false,
         }
     }
 
     pub fn open(dir: impl Into<PathBuf>) -> Self {
-        let store = Self::new(dir);
+        let mut store = Self::new(dir);
         store.migrate_legacy();
         store
     }
@@ -144,7 +143,7 @@ impl JsonDirStore {
         self.dir.join(name)
     }
 
-    fn migrate_legacy(&self) {
+    fn migrate_legacy(&mut self) {
         if FILE_NAMES.iter().any(|name| self.path(name).exists()) {
             return;
         }
@@ -169,10 +168,10 @@ impl JsonDirStore {
              Err(error) => trf("Не удалось перенести {0}: {1}", &[&legacy.display().to_string(), &error]),
         };
 
-        *self.notice.borrow_mut() = Some(notice);
+        self.notice = Some(notice);
     }
 
-    fn migrate_from(&self, legacy: &Path) -> Result<PathBuf, String> {
+    fn migrate_from(&mut self, legacy: &Path) -> Result<PathBuf, String> {
         let data = JsonFileStore::new(legacy)
             .load()
             .and_then(AppData::finish_load)?;
@@ -194,10 +193,12 @@ impl JsonDirStore {
         Ok(migrated)
     }
 
-    fn backup_once(&self) {
-        if self.backed_up.replace(true) {
+    fn backup_once(&mut self) {
+        if self.backed_up {
             return;
         }
+
+        self.backed_up = true;
 
         let _ = self.backup();
     }
@@ -242,7 +243,7 @@ impl JsonDirStore {
 }
 
 impl ClassroomStore for JsonDirStore {
-    fn load(&self) -> Result<AppData, String> {
+    fn load(&mut self) -> Result<AppData, String> {
         let files = [
             read_file(&self.dir, PEOPLE_FILE)?,
             read_file(&self.dir, LAB_FILE)?,
@@ -270,7 +271,7 @@ impl ClassroomStore for JsonDirStore {
         Ok(data)
     }
 
-    fn save(&self, data: &AppData) -> Result<(), String> {
+    fn save(&mut self, data: &AppData) -> Result<(), String> {
         fs::create_dir_all(&self.dir).map_err(|error| {
             format!(
                 "Не удалось создавать папку данных {}: {error}",
@@ -287,12 +288,10 @@ impl ClassroomStore for JsonDirStore {
             (STATE_FILE, encode(STATE_FILE, &parts.state)?),
         ];
 
-        let mut written = self.written.borrow_mut();
-
         for (index, (name, bytes)) in files.into_iter().enumerate() {
             let hash = fingerprint(&bytes);
 
-            if written[index] == Some(hash) {
+            if self.written[index] == Some(hash) {
                 continue;
             }
 
@@ -302,7 +301,7 @@ impl ClassroomStore for JsonDirStore {
                  &error.to_string(),
              ]))?;
 
-            written[index] = Some(hash);
+            self.written[index] = Some(hash);
         }
 
         Ok(())
@@ -312,8 +311,8 @@ impl ClassroomStore for JsonDirStore {
         self.dir.display().to_string()
     }
 
-    fn take_notice(&self) -> Option<String> {
-        self.notice.borrow_mut().take()
+    fn take_notice(&mut self) -> Option<String> {
+        self.notice.take()
     }
 }
 
@@ -421,7 +420,7 @@ mod tests {
     fn round_trip() {
         let dir = TempDir::new("round_trip");
         let original = sample();
-        let store = JsonDirStore::new(dir.path());
+        let mut store = JsonDirStore::new(dir.path());
 
         store.save(&original).unwrap();
 
@@ -441,7 +440,7 @@ mod tests {
     fn unchanged_save_writes_zero_files() {
         let dir = TempDir::new("unchanged");
         let data = sample();
-        let store = JsonDirStore::new(dir.path());
+        let mut store = JsonDirStore::new(dir.path());
 
         store.save(&data).unwrap();
 
@@ -464,7 +463,7 @@ mod tests {
     fn changed_save_writes_only_affected_file() {
         let dir = TempDir::new("changed");
         let mut data = sample();
-        let store = JsonDirStore::new(dir.path());
+        let mut store = JsonDirStore::new(dir.path());
 
         store.save(&data).unwrap();
 
@@ -493,7 +492,7 @@ mod tests {
     #[test]
     fn corrupt_file_error_names_it() {
         let dir = TempDir::new("corrupt");
-        let store = JsonDirStore::new(dir.path());
+        let mut store = JsonDirStore::new(dir.path());
 
         store.save(&sample()).unwrap();
         fs::write(dir.file(LAB_FILE), b"{ not json").unwrap();
@@ -506,7 +505,7 @@ mod tests {
     #[test]
     fn one_missing_file_is_an_error() {
         let dir = TempDir::new("missing");
-        let store = JsonDirStore::new(dir.path());
+        let mut store = JsonDirStore::new(dir.path());
 
         store.save(&sample()).unwrap();
         fs::remove_file(dir.file(NOTES_FILE)).unwrap();
@@ -519,7 +518,7 @@ mod tests {
     #[test]
     fn all_missing_files_give_empty_classroom() {
         let dir = TempDir::new("empty");
-        let store = JsonDirStore::new(dir.path());
+        let mut store = JsonDirStore::new(dir.path());
 
         let loaded = store.load().unwrap();
 
@@ -540,7 +539,7 @@ mod tests {
 
         save_json(&legacy, &original).unwrap();
 
-        let store = JsonDirStore::open(dir.file("classroom_data"));
+        let mut store = JsonDirStore::open(dir.file("classroom_data"));
         let loaded = store.load().unwrap();
 
         assert_eq!(
@@ -566,23 +565,19 @@ mod tests {
     fn second_start_does_not_migrate_again() {
         let dir = TempDir::new("migrate_twice");
         let legacy = dir.file("classroom.json");
-
         save_json(&legacy, &sample()).unwrap();
 
-        JsonDirStore::open(dir.file("classroom_data"))
-            .load()
-            .unwrap();
+        let mut first = JsonDirStore::open(dir.file("classroom_data"));
+        first.load().unwrap();
 
         let migrated = dir.file("classroom.json.migrated");
         fs::write(&migrated, b"first migration").unwrap();
         fs::write(&legacy, b"{ not json").unwrap();
 
-        let store = JsonDirStore::open(dir.file("classroom_data"));
-
+        let mut store = JsonDirStore::open(dir.file("classroom_data"));
         assert!(store.take_notice().is_none());
 
         let loaded = store.load().unwrap();
-
         assert!(!loaded.roster.users.is_empty());
         assert_eq!(fs::read(&migrated).unwrap(), b"first migration".to_vec());
         assert!(legacy.exists());
@@ -591,7 +586,7 @@ mod tests {
     #[test]
     fn backup_rotation_keeps_five() {
         let dir = TempDir::new("backup_rotation");
-        let store = JsonDirStore::new(dir.path());
+        let mut store = JsonDirStore::new(dir.path());
 
         store.save(&sample()).unwrap();
 
@@ -618,7 +613,7 @@ mod tests {
     fn save_creates_missing_data_folder() {
         let dir = TempDir::new("create_folder");
         let target = dir.path().join("new_dir");
-        let store = JsonDirStore::new(&target);
+        let mut store = JsonDirStore::new(&target);
 
         store.save(&sample()).unwrap();
 

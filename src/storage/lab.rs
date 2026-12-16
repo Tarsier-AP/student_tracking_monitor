@@ -1,22 +1,20 @@
 use std::collections::HashSet;
 
-use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use crate::logic::layout;
 use crate::models::{
-    Computer, ComputerAvailability, ComputerDetails, ComputerId, ComputerPosition, RoomLayout,
-    Student, WaitingQueue,
+    Computer, ComputerDetails, ComputerId, ComputerPosition, RoomLayout, StudentId,
 };
 
 /// Компьютеры и их раскладка вместе со счётчиком id.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Lab {
-    pub computers: Vec<Computer>,
-    pub room_layout: RoomLayout,
-    pub(crate) next_computer_id: u64,
+    pub(super) computers: Vec<Computer>,
+    pub(super) room_layout: RoomLayout,
+    pub(super) next_computer_id: u64,
 }
 
 impl Lab {
@@ -33,6 +31,58 @@ impl Lab {
         ComputerId(self.next_computer_id)
     }
 
+    // MARK: Validation
+
+    pub fn validate(&self) -> Result<(), String> {
+        let computer_ids: HashSet<ComputerId> =
+            self.computers.iter().map(|computer| computer.id).collect();
+
+        if computer_ids.len() != self.computers.len() {
+            return Err(tr("Компьютеры с одинаковым id").to_owned());
+        }
+
+        for pair in self.computers.windows(2) {
+            if pair[0].id.0 >= pair[1].id.0 {
+                return Err(tr("Компьютеры с невозрастающим id").to_owned());
+            }
+        }
+
+        for computer in &self.computers {
+            if computer.max_student() == 0 {
+                #[rustfmt::skip]
+                return Err(trf("У компьютера {0} нулевая вместимость", &[
+                    &computer.id.0.to_string(),
+                ]));
+            }
+
+            if computer.students().len() > computer.max_student() {
+                #[rustfmt::skip]
+                return Err(trf("У компьютера {0} мест меньше, чем студентов", &[
+                    &computer.id.0.to_string(),
+                ]));
+            }
+        }
+
+        let mut placed = HashSet::new();
+        let mut cells = HashSet::new();
+
+        for position in &self.room_layout.positions {
+            if !computer_ids.contains(&position.computer_id) {
+                return Err(tr("Раскладка ссылается на неизвестный компьютер").to_owned());
+            }
+
+            if !placed.insert(position.computer_id) {
+                return Err(tr("Компьютер расставлен дважды").to_owned());
+            }
+
+            if !cells.insert((position.grid_x, position.grid_y)) {
+                return Err(tr("Два компьютера стоят в одной клетке").to_owned());
+            }
+        }
+
+        Ok(())
+    }
+
     // MARK: Lookup
 
     pub(crate) fn computer_index(&self, id: ComputerId) -> Option<usize> {
@@ -45,9 +95,17 @@ impl Lab {
         self.computer_index(id).map(|index| &self.computers[index])
     }
 
+    pub fn computers(&self) -> &[Computer] {
+        &self.computers
+    }
+
     pub fn computer_mut(&mut self, id: ComputerId) -> Option<&mut Computer> {
         self.computer_index(id)
             .map(|index| &mut self.computers[index])
+    }
+
+    pub fn room_layout(&self) -> &RoomLayout {
+        &self.room_layout
     }
 
     // MARK: Layout
@@ -115,34 +173,11 @@ impl Lab {
 
     // MARK: Changes
 
-    /// `Computer::toggle` по-прежнему принимает студентов и очередь:
-    /// посадка и возврат в очередь — общее дело агрегатов.
-    pub fn toggle_computer(
-        &mut self,
-        id: ComputerId,
-        students: &mut [Student],
-        queue: &mut WaitingQueue,
-        now: Timestamp,
-    ) -> Result<(), String> {
-        let index = self
-            .computer_index(id)
+    pub fn toggle_computer(&mut self, id: ComputerId) -> Result<Vec<StudentId>, String> {
+        let computer = self
+            .computer_mut(id)
             .ok_or_else(|| tr("Компьютер не найден").to_string())?;
-        let was_online = self.computers[index].availability() == ComputerAvailability::Online;
-        let seated = if was_online {
-            self.computers[index].students().to_vec()
-        } else {
-            Vec::new()
-        };
-
-        self.computers[index].toggle(students, queue)?;
-
-        for student_id in seated {
-            if let Some(student) = students.iter_mut().find(|student| student.id == student_id) {
-                student.set_last_exit(now);
-            }
-        }
-
-        Ok(())
+        computer.toggle()
     }
 
     pub fn update_computer(

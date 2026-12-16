@@ -11,18 +11,20 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn open(store: Box<dyn ClassroomStore>) -> Self {
+    pub fn open(mut store: Box<dyn ClassroomStore>) -> Self {
         match store.load().and_then(AppData::finish_load) {
             Ok(mut data) => {
-                if data.normalize_layout().unwrap_or(false) {
-                    let _ = store.save(&data);
+                let mut dirty = false;
+
+                if data.normalize_layout().unwrap_or(false) && store.save(&data).is_err() {
+                    dirty = true;
                 }
 
                 Self {
                     last_good: data.clone(),
                     data,
                     store,
-                    dirty: false,
+                    dirty,
                     read_only: None,
                 }
             }
@@ -94,7 +96,7 @@ impl Session {
         self.read_only.as_deref()
     }
 
-    pub fn take_notice(&self) -> Option<String> {
+    pub fn take_notice(&mut self) -> Option<String> {
         self.store.take_notice()
     }
 }
@@ -102,7 +104,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{Role, Student, StudentId, User, UserId};
+    use crate::models::{Computer, ComputerId, Role, Student, StudentId, User, UserId};
     use crate::storage::store::MemoryStore;
 
     fn valid_data() -> AppData {
@@ -296,5 +298,20 @@ mod tests {
         assert!(session.read_only().is_some());
         assert!(session.data().roster.users.is_empty());
         assert!(session.data().roster.students.is_empty());
+    }
+
+    #[test]
+    fn failed_startup_save_marks_dirty() {
+        let mut data = valid_data();
+        data.lab
+            .computers
+            .push(Computer::new(ComputerId::new(1), "PC-01".into(), "101".into(), 2).unwrap());
+
+        let store = MemoryStore::new(data);
+        store.set_fail_saves(true);
+
+        let session = Session::open(Box::new(store));
+
+        assert!(session.is_dirty());
     }
 }

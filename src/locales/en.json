@@ -229,7 +229,7 @@
   "ФИО отсутствует. Попробуйте ещё раз": "Full name is missing. Please try again",
   "Файл {0} не найден": "File {0} not found",
   "Файл {0} повреждён: {1}": "File {0} is corrupted: {1}",
-  "Файл создан в более новой версии приложения (schema_version {0}). Обновитье приложение.": "The file was created by a newer version of the app (schema_version {0}). Update the app.",
+  "Файл создан в более новой версии приложения (schema_version {0}). Обновите приложение.": "The file was created by a newer version of the app (schema_version {0}). Update the app.",
   "Эта клетка уже занята другим компьютером": "This cell is already occupied by another computer",
   "архив · {0} · {1}": "archived · {0} · {1}",
   "архив · {0} · {1}/{2} · {3}": "archived · {0} · {1}/{2} · {3}",

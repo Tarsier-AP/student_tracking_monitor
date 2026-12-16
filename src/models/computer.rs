@@ -1,6 +1,7 @@
 use std::net::IpAddr;
 
-use super::{MAX_TEXT_LEN, PresenceStatus, Student, StudentId, WaitingQueue};
+use super::{MAX_TEXT_LEN, PresenceStatus, Student, StudentId};
+
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::tr;
@@ -281,52 +282,14 @@ impl Computer {
         true
     }
 
-    pub fn toggle(
-        &mut self,
-        students: &mut [Student],
-        queue: &mut WaitingQueue,
-    ) -> Result<(), String> {
+    pub fn toggle(&mut self) -> Result<Vec<StudentId>, String> {
         if self.availability == ComputerAvailability::Online {
-            self.take_offline(students, queue)
+            self.set_availability(ComputerAvailability::Offline);
+            Ok(std::mem::take(&mut self.current_students))
         } else {
             self.set_availability(ComputerAvailability::Online);
-            Ok(())
+            Ok(Vec::new())
         }
-    }
-
-    fn take_offline(
-        &mut self,
-        students: &mut [Student],
-        queue: &mut WaitingQueue,
-    ) -> Result<(), String> {
-        for student_id in &self.current_students {
-            let index = match students.binary_search_by_key(&student_id.0, |student| student.id.0) {
-                Ok(index) => index,
-                Err(_) => return Err(tr("Студент не найден").to_owned()),
-            };
-
-            if students[index].presence_status() == PresenceStatus::Waiting {
-                return Err(tr("Студент уже в очереди").into());
-            }
-
-            if students[index].presence_status() != PresenceStatus::AtComputer {
-                return Err(tr("Неверный статус студента").into());
-            }
-        }
-
-        for student_id in self.current_students.iter().rev() {
-            let index = students
-                .binary_search_by_key(&student_id.0, |student| student.id.0)
-                .unwrap();
-
-            students[index].join_queue();
-        }
-
-        queue.push_front_all(self.current_students.iter().copied());
-
-        self.current_students.clear();
-        self.set_availability(ComputerAvailability::Offline);
-        Ok(())
     }
 }
 
@@ -783,92 +746,6 @@ mod tests {
     }
 
     #[test]
-    fn toggle_offline_returns_students_to_queue() {
-        let mut computer = create_computer();
-        let mut student = Student::new(
-            StudentId::new(1),
-            crate::models::UserId::new(1),
-            String::from("ИС-21"),
-            Vec::new(),
-        )
-        .unwrap();
-        computer.seat(&mut student).unwrap();
-
-        let mut students = [student];
-        let mut queue = WaitingQueue::default();
-
-        computer.toggle(&mut students, &mut queue).unwrap();
-
-        assert_eq!(computer.availability(), ComputerAvailability::Offline);
-        assert!(computer.students().is_empty());
-        assert_eq!(students[0].presence_status(), PresenceStatus::Waiting);
-        assert_eq!(
-            queue.iter().copied().collect::<Vec<_>>(),
-            [StudentId::new(1)]
-        );
-    }
-
-    #[test]
-    fn offline_sends_only_seated_students_to_queue() {
-        let mut computer = create_computer();
-        let mut students = [
-            Student::new(
-                StudentId::new(1),
-                crate::models::UserId::new(1),
-                String::from("ИС-21"),
-                Vec::new(),
-            )
-            .unwrap(),
-            Student::new(
-                StudentId::new(2),
-                crate::models::UserId::new(2),
-                String::from("ИС-21"),
-                Vec::new(),
-            )
-            .unwrap(),
-            Student::new(
-                StudentId::new(3),
-                crate::models::UserId::new(3),
-                String::from("ИС-21"),
-                Vec::new(),
-            )
-            .unwrap(),
-            Student::new(
-                StudentId::new(4),
-                crate::models::UserId::new(4),
-                String::from("ИС-21"),
-                Vec::new(),
-            )
-            .unwrap(),
-            Student::new(
-                StudentId::new(5),
-                crate::models::UserId::new(5),
-                String::from("ИС-21"),
-                Vec::new(),
-            )
-            .unwrap(),
-        ];
-
-        computer.seat(&mut students[0]).unwrap();
-        computer.seat(&mut students[1]).unwrap();
-
-        let mut queue = WaitingQueue::default();
-        computer.toggle(&mut students, &mut queue).unwrap();
-
-        assert_eq!(computer.availability(), ComputerAvailability::Offline);
-        assert!(computer.students().is_empty());
-        assert_eq!(
-            queue.iter().copied().collect::<Vec<_>>(),
-            [StudentId::new(1), StudentId::new(2)]
-        );
-        assert_eq!(students[0].presence_status(), PresenceStatus::Waiting);
-        assert_eq!(students[1].presence_status(), PresenceStatus::Waiting);
-        assert_eq!(students[2].presence_status(), PresenceStatus::Absent);
-        assert_eq!(students[3].presence_status(), PresenceStatus::Absent);
-        assert_eq!(students[4].presence_status(), PresenceStatus::Absent);
-    }
-
-    #[test]
     fn computer_archive_preserves_data() {
         let mut computer = create_computer();
 
@@ -934,7 +811,26 @@ mod tests {
     }
 
     #[test]
-    fn offline_students_go_to_front_of_queue() {
+    fn toggle_offline_returns_released_students() {
+        let mut computer = create_computer();
+        let mut student = Student::new(
+            StudentId::new(1),
+            crate::models::UserId::new(1),
+            String::from("ИС-21"),
+            Vec::new(),
+        )
+        .unwrap();
+        computer.seat(&mut student).unwrap();
+
+        let released = computer.toggle().unwrap();
+
+        assert_eq!(computer.availability(), ComputerAvailability::Offline);
+        assert!(computer.students().is_empty());
+        assert_eq!(released, [StudentId::new(1)]);
+    }
+
+    #[test]
+    fn offline_releases_only_seated_students_in_order() {
         let mut computer = create_computer();
         let mut students = [
             Student::new(
@@ -951,18 +847,22 @@ mod tests {
                 Vec::new(),
             )
             .unwrap(),
+            Student::new(
+                StudentId::new(3),
+                crate::models::UserId::new(3),
+                String::from("ИС-21"),
+                Vec::new(),
+            )
+            .unwrap(),
         ];
 
         computer.seat(&mut students[0]).unwrap();
         computer.seat(&mut students[1]).unwrap();
 
-        let mut queue = WaitingQueue::default();
-        queue.push_back(StudentId::new(9)).unwrap();
-        computer.toggle(&mut students, &mut queue).unwrap();
+        let released = computer.toggle().unwrap();
 
-        assert_eq!(
-            queue.iter().copied().collect::<Vec<_>>(),
-            [StudentId::new(1), StudentId::new(2), StudentId::new(9)]
-        );
+        assert_eq!(computer.availability(), ComputerAvailability::Offline);
+        assert!(computer.students().is_empty());
+        assert_eq!(released, [StudentId::new(1), StudentId::new(2)]);
     }
 }

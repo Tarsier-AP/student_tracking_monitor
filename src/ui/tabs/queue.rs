@@ -15,7 +15,7 @@ impl ClassroomManager {
         ui.horizontal(|ui| {
             ui.label(RichText::new(tr("Очередь")).size(18.0).color(palette.text));
             ui.label(
-                RichText::new(self.session.data().queue.len().to_string())
+                RichText::new(self.session.data().queue().len().to_string())
                     .monospace()
                     .size(13.0)
                     .color(palette.muted),
@@ -30,7 +30,7 @@ impl ClassroomManager {
         widgets::divider(ui);
         ui.add_space(4.0);
 
-        if self.session.data().queue.is_empty() {
+        if self.session.data().queue().is_empty() {
             widgets::empty_state(
                 ui,
                 tr("Очередь пуста"),
@@ -42,7 +42,7 @@ impl ClassroomManager {
         let items: Vec<(usize, crate::models::StudentId, String, String)> = self
             .session
             .data()
-            .queue
+            .queue()
             .iter()
             .enumerate()
             .map(|(index, id)| {
@@ -100,7 +100,7 @@ impl ClassroomManager {
         let Some(position) = self
             .session
             .data()
-            .queue
+            .queue()
             .iter()
             .position(|id| *id == student_id)
         else {

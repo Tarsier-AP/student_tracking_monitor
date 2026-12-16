@@ -19,15 +19,15 @@ use crate::i18n::{tr, trf};
 #[serde(default)]
 pub struct AppData {
     #[serde(default = "default_schema_version")]
-    pub schema_version: u32,
+    pub(super) schema_version: u32,
     #[serde(flatten)]
-    pub roster: Roster,
+    pub(super) roster: Roster,
     #[serde(flatten)]
-    pub lab: Lab,
-    pub current_user: Option<UserId>,
+    pub(super) lab: Lab,
+    pub(super) current_user: Option<UserId>,
     #[serde(rename = "notes")]
-    pub notebook: NoteBook,
-    pub queue: WaitingQueue,
+    pub(super) notebook: NoteBook,
+    pub(super) queue: WaitingQueue,
 }
 
 fn default_schema_version() -> u32 {
@@ -56,29 +56,19 @@ impl AppData {
         Ok(self)
     }
 
-    // MARK: ID-counters
-
-    // Оставлены в публичном API `AppData`; работу с id ведёт `Roster`.
-    #[allow(dead_code)]
-    pub fn new_user_id(&mut self) -> UserId {
-        self.roster.new_user_id()
-    }
-
-    #[allow(dead_code)]
-    pub fn new_student_id(&mut self) -> StudentId {
-        self.roster.new_student_id()
-    }
-
-    // Оставлен в публичном API `AppData`; счётчик ведёт `Lab`.
-    #[allow(dead_code)]
-    pub fn new_computer_id(&mut self) -> ComputerId {
-        self.lab.new_computer_id()
-    }
-
     // MARK: Layout
 
     pub fn normalize_layout(&mut self) -> Result<bool, String> {
         self.lab.normalize_layout()
+    }
+
+    pub fn move_computer(
+        &mut self,
+        id: ComputerId,
+        grid_x: u64,
+        grid_y: u64,
+    ) -> Result<(), String> {
+        self.lab.move_position(id, grid_x, grid_y)
     }
 
     // MARK: Validation
@@ -86,104 +76,16 @@ impl AppData {
     pub fn validate(&self) -> Result<(), String> {
         if self.schema_version > 1 {
             #[rustfmt::skip]
-                return Err(trf("Файл создан в более новой версии приложения (schema_version {0}). Обновитье приложение.", &[
+                return Err(trf("Файл создан в более новой версии приложения (schema_version {0}). Обновите приложение.", &[
                 &self.schema_version.to_string(),
             ]));
         }
-        let user_ids: HashSet<UserId> = self.roster.users.iter().map(|user| user.id).collect();
 
-        if user_ids.len() != self.roster.users.len() {
-            return Err(tr("Пользователи с одинаковым id").to_owned());
-        }
+        self.roster.validate()?;
+        self.notebook
+            .validate(|id| self.roster.user_index(id).is_some())?;
 
-        for pair in self.roster.users.windows(2) {
-            if pair[0].id.0 >= pair[1].id.0 {
-                return Err(tr("Пользователи с невозрастающим id").to_owned());
-            }
-        }
-
-        let student_ids: HashSet<StudentId> = self
-            .roster
-            .students
-            .iter()
-            .map(|student| student.id)
-            .collect();
-
-        if student_ids.len() != self.roster.students.len() {
-            return Err(tr("Студенты с одинаковым id").to_owned());
-        }
-
-        for pair in self.roster.students.windows(2) {
-            if pair[0].id.0 >= pair[1].id.0 {
-                return Err(tr("Студенты с невозрастающим id").to_owned());
-            }
-        }
-
-        for student in &self.roster.students {
-            if !user_ids.contains(&student.user_id) {
-                #[rustfmt::skip]
-                return Err(trf("У студента {0} нет пользователя", &[
-                    &student.id.0.to_string(),
-                    ]));
-            }
-
-            if student
-                .task
-                .as_ref()
-                .is_some_and(|task| task.title.trim().is_empty())
-            {
-                #[rustfmt::skip]
-                return Err(trf("У студента {0} пустое задание", &[
-                     &student.id.0.to_string(),
-                 ]));
-            }
-        }
-
-        for pair in self.notebook.notes().windows(2) {
-            if pair[0].id.0 >= pair[1].id.0 {
-                return Err(tr("Заметки с одинаковым или неправильным id").to_owned());
-            }
-        }
-
-        for note in self.notebook.notes() {
-            if !user_ids.contains(&note.sent_by) {
-                return Err(trf("У заметки {0} нет автора", &[&note.id.0.to_string()]));
-            }
-
-            if !user_ids.contains(&note.sent_to) {
-                #[rustfmt::skip]
-                 return Err(trf("У заметки {0} нет получателя", &[
-                     &note.id.0.to_string(),
-                 ]));
-            }
-
-            if note
-                .edited_at
-                .is_some_and(|edited_at| edited_at < note.created_at)
-            {
-                #[rustfmt::skip]
-                 return Err(trf("У заметки {0} время изменения раньше создания", &[
-                     &note.id.0.to_string(),
-                 ]));
-            }
-        }
-
-        let computer_ids: HashSet<ComputerId> = self
-            .lab
-            .computers
-            .iter()
-            .map(|computer| computer.id)
-            .collect();
-
-        if computer_ids.len() != self.lab.computers.len() {
-            return Err(tr("Компьютеры с одинаковым id").to_owned());
-        }
-
-        for pair in self.lab.computers.windows(2) {
-            if pair[0].id.0 >= pair[1].id.0 {
-                return Err(tr("Компьютеры с невозрастающим id").to_owned());
-            }
-        }
+        self.lab.validate()?;
 
         let mut assigned = HashSet::new();
 
@@ -195,41 +97,27 @@ impl AppData {
             .collect();
 
         for computer in &self.lab.computers {
-            if computer.max_student() == 0 {
-                #[rustfmt::skip]
-                 return Err(trf("У компьютера {0} нулевая вместимость", &[
-                     &computer.id.0.to_string(),
-                 ]));
-            }
-
-            if computer.students().len() > computer.max_student() {
-                #[rustfmt::skip]
-                 return Err(trf("У компьютера {0} мест меньше, чем студентов", &[
-                     &computer.id.0.to_string(),
-                 ]));
-            }
-
             for student_id in computer.students() {
                 if !assigned.insert(*student_id) {
                     #[rustfmt::skip]
-                     return Err(trf("Студент {0} назначен дважды", &[
-                         &student_id.0.to_string(),
-                     ]));
+                    return Err(trf("Студент {0} назначен дважды", &[
+                        &student_id.0.to_string(),
+                    ]));
                 }
 
                 match students.get(student_id) {
                     Some(student) if student.presence_status() == PresenceStatus::AtComputer => {}
                     Some(_) => {
                         #[rustfmt::skip]
-                         return Err(trf("Студент {0} на компьютере, но не в статусе AtComputer", &[
-                             &student_id.0.to_string(),
-                         ]));
+                        return Err(trf("Студент {0} на компьютере, но не в статусе AtComputer", &[
+                            &student_id.0.to_string(),
+                        ]));
                     }
                     None => {
                         #[rustfmt::skip]
-                         return Err(trf("Компьютер {0} ссылается на несуществующего студента", &[
-                             &computer.id.0.to_string(),
-                         ]));
+                        return Err(trf("Компьютер {0} ссылается на несуществующего студента", &[
+                            &computer.id.0.to_string(),
+                        ]));
                     }
                 }
             }
@@ -285,23 +173,6 @@ impl AppData {
             }
         }
 
-        let mut placed = HashSet::new();
-        let mut cells = HashSet::new();
-
-        for position in &self.lab.room_layout.positions {
-            if !computer_ids.contains(&position.computer_id) {
-                return Err(tr("Раскладка ссылается на неизвестный компьютер").to_owned());
-            }
-
-            if !placed.insert(position.computer_id) {
-                return Err(tr("Компьютер расставлен дважды").to_owned());
-            }
-
-            if !cells.insert((position.grid_x, position.grid_y)) {
-                return Err(tr("Два компьютера стоят в одной клетке").to_owned());
-            }
-        }
-
         Ok(())
     }
 
@@ -319,10 +190,16 @@ impl AppData {
         self.lab.computer(id)
     }
 
-    // Оставлен в публичном API `AppData`; изменять компьютер можно через `Lab`.
-    #[allow(dead_code)]
-    pub fn computer_mut(&mut self, id: ComputerId) -> Option<&mut Computer> {
-        self.lab.computer_mut(id)
+    pub fn roster(&self) -> &Roster {
+        &self.roster
+    }
+
+    pub fn lab(&self) -> &Lab {
+        &self.lab
+    }
+
+    pub fn queue(&self) -> &WaitingQueue {
+        &self.queue
     }
 
     pub fn is_queued(&self, id: StudentId) -> bool {
@@ -489,8 +366,29 @@ impl AppData {
     // MARK: Changes
 
     pub fn toggle_computer(&mut self, id: ComputerId, now: Timestamp) -> Result<(), String> {
-        self.lab
-            .toggle_computer(id, &mut self.roster.students, &mut self.queue, now)
+        let released = self.lab.toggle_computer(id)?;
+
+        for student_id in &released {
+            let student = self
+                .roster
+                .student_mut(*student_id)
+                .ok_or(tr("Студент не найден"))?;
+
+            if student.presence_status() == PresenceStatus::Waiting {
+                return Err(tr("Студент уже в очереди").into());
+            }
+
+            if student.presence_status() != PresenceStatus::AtComputer {
+                return Err(tr("Неверный статус студента").into());
+            }
+
+            student.join_queue();
+            student.set_last_exit(now);
+        }
+
+        self.queue.push_front_all(released);
+
+        Ok(())
     }
 
     pub fn update_computer(
@@ -532,6 +430,10 @@ impl AppData {
 
         self.current_user = Some(id);
         Ok(())
+    }
+
+    pub fn current_user(&self) -> Option<UserId> {
+        self.current_user
     }
 
     pub fn add_note(
@@ -920,10 +822,10 @@ mod tests {
     fn ids_are_unique_and_increasing() {
         let mut data = AppData::default();
 
-        assert_eq!(data.new_student_id(), StudentId(1));
-        assert_eq!(data.new_student_id(), StudentId(2));
-        assert_eq!(data.new_user_id(), UserId(1));
-        assert_eq!(data.new_computer_id(), ComputerId(1));
+        assert_eq!(data.roster.new_student_id(), StudentId(1));
+        assert_eq!(data.roster.new_student_id(), StudentId(2));
+        assert_eq!(data.roster.new_user_id(), UserId(1));
+        assert_eq!(data.lab.new_computer_id(), ComputerId(1));
     }
 
     #[test]
@@ -1081,6 +983,39 @@ mod tests {
         assert_eq!(
             data.queue.iter().copied().collect::<Vec<_>>(),
             [StudentId::new(10)]
+        );
+    }
+
+    #[test]
+    fn toggle_computer_puts_released_students_ahead_of_queue() {
+        let mut data = sample_data();
+        let second = Student::new(
+            StudentId::new(11),
+            UserId::new(1),
+            String::from("ИС-21"),
+            Vec::new(),
+        )
+        .unwrap();
+        let waiting = Student::new(
+            StudentId::new(12),
+            UserId::new(1),
+            String::from("ИС-21"),
+            Vec::new(),
+        )
+        .unwrap();
+
+        data.roster.students.push(second);
+        data.roster.students.push(waiting);
+
+        data.assign(StudentId::new(11), ComputerId::new(5), now())
+            .unwrap();
+        data.enqueue(StudentId::new(12)).unwrap();
+
+        data.toggle_computer(ComputerId::new(5), now()).unwrap();
+
+        assert_eq!(
+            data.queue.iter().copied().collect::<Vec<_>>(),
+            [StudentId::new(10), StudentId::new(11), StudentId::new(12)]
         );
     }
 
@@ -1348,9 +1283,9 @@ mod tests {
     fn new_ids_skip_existing_max() {
         let mut data = sample_data();
 
-        assert_eq!(data.new_user_id(), UserId(2));
-        assert_eq!(data.new_student_id(), StudentId(11));
-        assert_eq!(data.new_computer_id(), ComputerId(6));
+        assert_eq!(data.roster.new_user_id(), UserId(2));
+        assert_eq!(data.roster.new_student_id(), StudentId(11));
+        assert_eq!(data.lab.new_computer_id(), ComputerId(6));
     }
 
     #[test]

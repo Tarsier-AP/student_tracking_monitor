@@ -545,8 +545,3 @@ pub(crate) fn label_value_grid(
             }
         });
 }
-
-#[allow(dead_code)]
-pub(crate) fn palette_for(ui: &Ui) -> Palette {
-    palette(ui.ctx())
-}

@@ -133,6 +133,39 @@ impl NoteBook {
             .max(self.notes.last().map_or(0, |note| note.id.0));
     }
 
+    pub fn validate(&self, user_exists: impl Fn(UserId) -> bool) -> Result<(), String> {
+        for pair in self.notes.windows(2) {
+            if pair[0].id.0 >= pair[1].id.0 {
+                return Err(tr("Заметки с одинаковым или неправильным id").to_owned());
+            }
+        }
+
+        for note in &self.notes {
+            if !user_exists(note.sent_by) {
+                return Err(trf("У заметки {0} нет автора", &[&note.id.0.to_string()]));
+            }
+
+            if !user_exists(note.sent_to) {
+                #[rustfmt::skip]
+                return Err(trf("У заметки {0} нет получателя", &[
+                    &note.id.0.to_string(),
+                ]));
+            }
+
+            if note
+                .edited_at
+                .is_some_and(|edited_at| edited_at < note.created_at)
+            {
+                #[rustfmt::skip]
+                return Err(trf("У заметки {0} время изменения раньше создания", &[
+                    &note.id.0.to_string(),
+                ]));
+            }
+        }
+
+        Ok(())
+    }
+
     fn index(&self, id: MessageId) -> Option<usize> {
         self.notes
             .binary_search_by_key(&id.0, |note| note.id.0)

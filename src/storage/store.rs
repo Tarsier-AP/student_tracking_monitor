@@ -4,11 +4,11 @@ use crate::storage::data::AppData;
 use crate::storage::json::{load_json_or_default, save_json};
 
 pub trait ClassroomStore {
-    fn load(&self) -> Result<AppData, String>;
-    fn save(&self, data: &AppData) -> Result<(), String>;
+    fn load(&mut self) -> Result<AppData, String>;
+    fn save(&mut self, data: &AppData) -> Result<(), String>;
     fn location(&self) -> String;
 
-    fn take_notice(&self) -> Option<String> {
+    fn take_notice(&mut self) -> Option<String> {
         None
     }
 }
@@ -24,11 +24,11 @@ impl JsonFileStore {
 }
 
 impl ClassroomStore for JsonFileStore {
-    fn load(&self) -> Result<AppData, String> {
+    fn load(&mut self) -> Result<AppData, String> {
         load_json_or_default(&self.path).map_err(|error| error.to_string())
     }
 
-    fn save(&self, data: &AppData) -> Result<(), String> {
+    fn save(&mut self, data: &AppData) -> Result<(), String> {
         save_json(&self.path, data).map_err(|error| error.to_string())
     }
 
@@ -69,7 +69,7 @@ impl MemoryStore {
 
 #[cfg(test)]
 impl ClassroomStore for MemoryStore {
-    fn load(&self) -> Result<AppData, String> {
+    fn load(&mut self) -> Result<AppData, String> {
         if self.fail_load.get() {
             return Err(String::from("не удалось прочитать данные"));
         }
@@ -77,7 +77,7 @@ impl ClassroomStore for MemoryStore {
         Ok(self.data.borrow().clone())
     }
 
-    fn save(&self, data: &AppData) -> Result<(), String> {
+    fn save(&mut self, data: &AppData) -> Result<(), String> {
         if self.fail_saves.get() {
             return Err(String::from("не удалось записать данные"));
         }

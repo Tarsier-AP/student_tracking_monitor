@@ -105,9 +105,7 @@ mod tests {
     fn assign_to_offline_computer_fails() {
         let mut student = make_student(1);
         let mut computer = make_computer();
-        computer
-            .toggle(&mut [], &mut WaitingQueue::default())
-            .unwrap();
+        computer.toggle().unwrap();
 
         assert_eq!(computer.availability(), ComputerAvailability::Offline);
 

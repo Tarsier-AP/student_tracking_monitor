@@ -12,19 +12,22 @@ mod ui;
 const DEFAULT_DATA_DIR: &str = "classroom_data";
 
 fn main() -> eframe::Result {
-    let arg = std::env::args().nth(1).map(PathBuf::from);
-    let dir = arg
-        .clone()
-        .unwrap_or_else(|| PathBuf::from(DEFAULT_DATA_DIR));
+    let (dir, store) = match std::env::args().nth(1).map(PathBuf::from) {
+        Some(dir) => {
+            let store = storage::dir_store::JsonDirStore::new(dir.clone());
+            (dir, store)
+        }
+        None => {
+            let dir = PathBuf::from(DEFAULT_DATA_DIR);
+            let store = storage::dir_store::JsonDirStore::open(dir.clone());
+            (dir, store)
+        }
+    };
+
     let settings = settings::Settings::load(&dir);
     let theme = settings.theme;
     let language = i18n::Lang::from_code(&settings.language).unwrap_or_default();
     i18n::set_language(language);
-
-    let store = match arg {
-        Some(dir) => storage::dir_store::JsonDirStore::new(dir),
-        None => storage::dir_store::JsonDirStore::open(DEFAULT_DATA_DIR),
-    };
 
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
