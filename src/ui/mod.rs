@@ -1107,7 +1107,7 @@ impl eframe::App for ClassroomManager {
         self.notifier.expire(&ctx);
     }
 
-    fn on_exit(&mut self) {
+    fn on_exit(&mut self, _gl: std::option::Option<&eframe::glow::Context>) {
         let _ = self.session.flush();
     }
 }
