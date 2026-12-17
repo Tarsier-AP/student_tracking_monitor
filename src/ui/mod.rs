@@ -522,7 +522,7 @@ impl ClassroomManager {
     }
 
     fn draw_header_settings_button(&mut self, ui: &mut egui::Ui) {
-        if widgets::icon_button(ui, widgets::Icon::Sliders, tr("Настройки")).clicked() {
+        if widgets::icon_button(ui, widgets::Icon::Gear, tr("Настройки")).clicked() {
             self.forms.settings = Some(SettingsDialog::new());
         }
     }

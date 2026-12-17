@@ -56,7 +56,7 @@ pub(crate) enum Icon {
     Sun,
     Moon,
     Contrast,
-    Sliders,
+    Gear,
 }
 
 pub(crate) fn icon_button(ui: &mut Ui, icon: Icon, tooltip: &str) -> Response {
@@ -114,22 +114,16 @@ pub(crate) fn icon_button(ui: &mut Ui, icon: Icon, tooltip: &str) -> Response {
                 .collect();
             painter.add(Shape::convex_polygon(half, color, Stroke::NONE));
         }
-        Icon::Sliders => {
-            let stroke = Stroke::new(1.5, color);
-
-            for (y, knob_x) in [(-5.0, -3.0), (0.0, 3.0), (5.0, -1.0)] {
-                let line_y = center.y + y;
+        Icon::Gear => {
+            for i in 0..8 {
+                let direction = Vec2::angled(i as f32 * std::f32::consts::TAU / 8.0);
                 painter.line_segment(
-                    [
-                        Pos2::new(center.x - 7.0, line_y),
-                        Pos2::new(center.x + 7.0, line_y),
-                    ],
-                    stroke,
+                    [center + direction * 5.0, center + direction * 7.8],
+                    Stroke::new(2.0, color),
                 );
-                let knob = Pos2::new(center.x + knob_x, line_y);
-                painter.circle_filled(knob, 2.4, bg);
-                painter.circle_stroke(knob, 2.4, stroke);
             }
+            painter.circle_stroke(center, 5.0, Stroke::new(1.5, color));
+            painter.circle_stroke(center, 2.0, Stroke::new(1.5, color));
         }
     }
 
