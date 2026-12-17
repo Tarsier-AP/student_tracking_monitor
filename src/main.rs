@@ -28,8 +28,8 @@ fn main() -> eframe::Result {
 
     let settings = settings::Settings::load(&dir);
     let theme = settings.theme;
-    let language = i18n::Lang::from_code(&settings.language).unwrap_or_default();
-    i18n::set_language(language);
+    let ui_scale = settings.ui_scale;
+    i18n::set_language(settings.language.resolve(&i18n::system_locales()));
 
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
@@ -47,6 +47,7 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
             ui::theme::install(&cc.egui_ctx);
             cc.egui_ctx.set_theme(theme);
+            cc.egui_ctx.set_zoom_factor(ui_scale);
             Ok(Box::new(ui::ClassroomManager::new(session, settings, dir)))
         }),
     )

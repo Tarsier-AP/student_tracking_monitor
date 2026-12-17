@@ -417,5 +417,9 @@ impl ClassroomManager {
         if let Some(target) = self.forms.delete_target {
             self.delete_modal(ctx, target);
         }
+
+        if self.forms.settings.is_some() {
+            self.settings_modal(ctx);
+        }
     }
 }

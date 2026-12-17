@@ -1,4 +1,5 @@
 mod modals;
+mod settings_dialog;
 mod tabs;
 pub(crate) mod theme;
 pub(crate) mod widgets;
@@ -10,12 +11,13 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use eframe::egui::{Align, Layout, Margin, RichText, Stroke};
 
-use crate::i18n::{self, tr, trf};
+use crate::i18n::{tr, trf};
 use crate::models::note::MessageId;
 use crate::models::student::TaskStatus;
 use crate::models::{ComputerId, Role, StudentId, UserId};
 use crate::settings::{Settings, ThemeSetting};
 use crate::storage::session::Session;
+use settings_dialog::SettingsDialog;
 use tabs::Tab;
 use theme::palette;
 use widgets::ButtonKind;
@@ -101,6 +103,7 @@ struct Forms {
     note_edit: Option<NoteEdit>,
     delete_target: Option<DeleteTarget>,
     note_text: String,
+    settings: Option<SettingsDialog>,
 }
 
 impl Default for Forms {
@@ -119,6 +122,7 @@ impl Default for Forms {
             note_edit: None,
             delete_target: None,
             note_text: String::new(),
+            settings: None,
         }
     }
 }
@@ -476,7 +480,7 @@ impl ClassroomManager {
         queued: usize,
     ) {
         self.draw_header_theme_button(ui);
-        self.draw_header_language_button(ui);
+        self.draw_header_settings_button(ui);
 
         ui.add_space(12.0);
         ui.label(
@@ -517,24 +521,9 @@ impl ClassroomManager {
         }
     }
 
-    fn draw_header_language_button(&mut self, ui: &mut egui::Ui) {
-        let (code, next) = match i18n::language() {
-            i18n::Lang::Ru => ("RU", i18n::Lang::En),
-            i18n::Lang::En => ("EN", i18n::Lang::Ru),
-        };
-
-        if widgets::small_button(ui, code, ButtonKind::Quiet, true)
-            .on_hover_text(tr("Сменить язык"))
-            .clicked()
-        {
-            i18n::set_language(next);
-            self.settings.language = next.code().to_owned();
-
-            if let Err(error) = self.settings.save(&self.data_dir) {
-                self.notifier.set(error, true);
-            }
-
-            ui.ctx().request_repaint();
+    fn draw_header_settings_button(&mut self, ui: &mut egui::Ui) {
+        if widgets::icon_button(ui, widgets::Icon::Sliders, tr("Настройки")).clicked() {
+            self.forms.settings = Some(SettingsDialog::new());
         }
     }
 

@@ -10,15 +10,11 @@ pub enum Lang {
 }
 
 impl Lang {
-    pub fn code(self) -> &'static str {
-        match self {
-            Self::Ru => "ru",
-            Self::En => "en",
-        }
-    }
+    pub fn from_tag(tag: &str) -> Option<Self> {
+        let tag = tag.trim();
+        let end = tag.find(['-', '_', '.', '@']).unwrap_or(tag.len());
 
-    pub fn from_code(code: &str) -> Option<Self> {
-        match code {
+        match tag[..end].to_ascii_lowercase().as_str() {
             "ru" => Some(Self::Ru),
             "en" => Some(Self::En),
             _ => None,
@@ -48,6 +44,18 @@ pub fn set_language(lang: Lang) {
 
 pub fn language() -> Lang {
     Lang::from_u8(LANGUAGE.load(Ordering::Relaxed))
+}
+
+pub fn pick_language(locales: &[String]) -> Option<Lang> {
+    locales.iter().find_map(|tag| Lang::from_tag(tag))
+}
+
+pub fn resolve_system_language(locales: &[String]) -> Lang {
+    pick_language(locales).unwrap_or(Lang::En)
+}
+
+pub fn system_locales() -> Vec<String> {
+    sys_locale::get_locales().collect()
 }
 
 struct Catalog {
@@ -198,6 +206,10 @@ mod tests {
             .collect()
     }
 
+    fn tags(items: &[&str]) -> Vec<String> {
+        items.iter().map(|tag| (*tag).to_owned()).collect()
+    }
+
     #[test]
     fn catalogs_have_the_same_keys() {
         let catalog = catalog();
@@ -248,5 +260,43 @@ mod tests {
         let key = "missing.key";
 
         assert_eq!(tr(key), key);
+    }
+
+    #[test]
+    fn tag_matches_primary_subtag() {
+        assert_eq!(Lang::from_tag("ru-RU"), Some(Lang::Ru));
+        assert_eq!(Lang::from_tag("ru_RU.UTF-8"), Some(Lang::Ru));
+        assert_eq!(Lang::from_tag("EN-us"), Some(Lang::En));
+        assert_eq!(Lang::from_tag("en"), Some(Lang::En));
+        assert_eq!(Lang::from_tag("  ru  "), Some(Lang::Ru));
+    }
+
+    #[test]
+    fn unknown_tag_is_none() {
+        assert_eq!(Lang::from_tag("C"), None);
+        assert_eq!(Lang::from_tag("POSIX"), None);
+        assert_eq!(Lang::from_tag(""), None);
+        assert_eq!(Lang::from_tag("de-DE"), None);
+    }
+
+    #[test]
+    fn pick_language_uses_preference_order() {
+        assert_eq!(pick_language(&tags(&["uk-UA", "ru-RU"])), Some(Lang::Ru));
+        assert_eq!(
+            pick_language(&tags(&["de-DE", "ru-RU", "en-US"])),
+            Some(Lang::Ru)
+        );
+        assert_eq!(pick_language(&tags(&["de-DE", "zh-Hans-CN"])), None);
+        assert_eq!(pick_language(&[]), None);
+    }
+
+    #[test]
+    fn resolve_system_language_falls_back_to_english() {
+        assert_eq!(
+            resolve_system_language(&tags(&["de-DE", "zh-Hans-CN"])),
+            Lang::En
+        );
+        assert_eq!(resolve_system_language(&[]), Lang::En);
+        assert_eq!(resolve_system_language(&tags(&["ru-RU"])), Lang::Ru);
     }
 }
