@@ -1,5 +1,6 @@
 use eframe::egui;
 use eframe::egui::RichText;
+use jiff::Timestamp;
 
 use super::Tab;
 use crate::i18n::tr;
@@ -21,7 +22,6 @@ struct QueueStudentView {
 impl ClassroomManager {
     pub(crate) fn draw_queue(&mut self, ui: &mut egui::Ui) {
         let palette = palette(ui.ctx());
-        let names = self.session.data().student_names();
 
         ui.horizontal(|ui| {
             ui.label(RichText::new(tr("Очередь")).size(18.0).color(palette.text));
@@ -31,6 +31,23 @@ impl ClassroomManager {
                     .size(13.0)
                     .color(palette.muted),
             );
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let enabled = !self.session.data().queue().is_empty();
+                if widgets::small_button(
+                    ui,
+                    tr("Посадить из очереди"),
+                    ButtonKind::Primary,
+                    enabled,
+                )
+                .clicked()
+                {
+                    let result = self
+                        .session
+                        .change(|data| data.seat_next_from_queue(Timestamp::now()));
+                    self.report(result, tr("Студент назначен"));
+                }
+            });
         });
         ui.label(
             RichText::new(tr("Студенты ждут освободившийся компьютер"))
@@ -49,6 +66,17 @@ impl ClassroomManager {
             );
             return;
         }
+
+        if self.session.data().queue().is_empty() {
+            widgets::empty_state(
+                ui,
+                tr("Очередь пуста"),
+                tr("Поставьте студента в очередь из его профиля"),
+            );
+            return;
+        }
+
+        let names = self.session.data().student_names();
 
         let items: Vec<(usize, crate::models::StudentId, String, String)> = self
             .session
@@ -69,7 +97,7 @@ impl ClassroomManager {
                             student.presence_status().label()
                         )
                     })
-                    .unwrap_or_else(|| tr("нет данных").to_owned());
+                    .unwrap_or_else(|| tr("Нет данных").to_owned());
 
                 (index, *id, name, meta)
             })
@@ -188,7 +216,7 @@ impl ClassroomManager {
                     .color(palette.text),
             );
             ui.label(
-                RichText::new(tr("в очереди"))
+                RichText::new(tr("В очереди"))
                     .size(12.0)
                     .color(palette.muted),
             );

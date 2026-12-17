@@ -13,7 +13,7 @@ use eframe::egui::{Align, Layout, Margin, RichText, Stroke};
 
 use crate::i18n::{tr, trf};
 use crate::models::note::MessageId;
-use crate::models::student::TaskStatus;
+use crate::models::student::{StudentStatus, TaskStatus};
 use crate::models::{ComputerId, Role, StudentId, UserId};
 use crate::settings::{Settings, ThemeSetting};
 use crate::storage::session::Session;
@@ -74,6 +74,8 @@ struct Selection {
 struct Filters {
     show_archived: bool,
     student_search: String,
+    student_status: Option<StudentStatus>,
+    in_class_only: bool,
     computer_search: String,
     notes_limit: usize,
 }
@@ -83,6 +85,8 @@ impl Default for Filters {
         Self {
             show_archived: false,
             student_search: String::new(),
+            student_status: None,
+            in_class_only: false,
             computer_search: String::new(),
             notes_limit: 50,
         }

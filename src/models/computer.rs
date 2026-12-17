@@ -18,9 +18,9 @@ pub enum ComputerAvailability {
 impl ComputerAvailability {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Online => tr("в сети"),
-            Self::Offline => tr("выключен"),
-            Self::Maintenance => tr("обслуживание"),
+            Self::Online => tr("В сети"),
+            Self::Offline => tr("Выключен"),
+            Self::Maintenance => tr("Обслуживание"),
         }
     }
 }
@@ -149,8 +149,15 @@ impl Computer {
         self.ip = None;
     }
 
-    fn set_availability(&mut self, availability: ComputerAvailability) {
+    pub fn set_availability(&mut self, availability: ComputerAvailability) -> Vec<StudentId> {
+        let was_online = self.availability == ComputerAvailability::Online;
         self.availability = availability;
+
+        if was_online && availability != ComputerAvailability::Online {
+            std::mem::take(&mut self.current_students)
+        } else {
+            Vec::new()
+        }
     }
 
     pub fn set_max_student(&mut self, max_student: usize) -> Result<(), String> {
@@ -307,13 +314,13 @@ impl Computer {
     }
 
     pub fn toggle(&mut self) -> Result<Vec<StudentId>, String> {
-        if self.availability == ComputerAvailability::Online {
-            self.set_availability(ComputerAvailability::Offline);
-            Ok(std::mem::take(&mut self.current_students))
+        let next = if self.availability == ComputerAvailability::Online {
+            ComputerAvailability::Offline
         } else {
-            self.set_availability(ComputerAvailability::Online);
-            Ok(Vec::new())
-        }
+            ComputerAvailability::Online
+        };
+
+        Ok(self.set_availability(next))
     }
 }
 

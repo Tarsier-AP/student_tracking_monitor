@@ -7,7 +7,7 @@ use jiff::tz::TimeZone;
 use std::collections::HashMap;
 
 use crate::i18n::{tr, trf};
-use crate::models::student::TaskStatus;
+use crate::models::student::{StudentStatus, TaskStatus};
 use crate::models::{PresenceStatus, Role, StudentId, UserId};
 use crate::ui::theme::{Palette, palette};
 use crate::ui::widgets::{self, ButtonKind};
@@ -17,6 +17,7 @@ struct StudentView {
     name: String,
     group: String,
     presence: PresenceStatus,
+    status: StudentStatus,
     archived: bool,
     email: Option<String>,
     phone: Option<String>,
@@ -54,6 +55,27 @@ impl ClassroomManager {
                 .hint_text(tr("Поиск по имени или группе"))
                 .desired_width(f32::INFINITY),
         );
+
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            egui::ComboBox::from_id_salt("student_status_filter")
+                .selected_text(
+                    self.filters
+                        .student_status
+                        .map_or_else(|| tr("Все статусы"), |status| status.label()),
+                )
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.filters.student_status, None, tr("Все статусы"));
+                    for status in StudentStatus::ALL {
+                        ui.selectable_value(
+                            &mut self.filters.student_status,
+                            Some(status),
+                            status.label(),
+                        );
+                    }
+                });
+            ui.checkbox(&mut self.filters.in_class_only, tr("Только в классе"));
+        });
 
         let items = self.student_list_items(palette);
         self.draw_student_list(ui, items);
@@ -113,6 +135,20 @@ impl ClassroomManager {
                     return false;
                 }
 
+                let status = student.status();
+
+                if self
+                    .filters
+                    .student_status
+                    .is_some_and(|selected| selected != status)
+                {
+                    return false;
+                }
+
+                if self.filters.in_class_only && !status.in_class() {
+                    return false;
+                }
+
                 let name = names.get(&student.id).copied().unwrap_or("");
                 matches_search(name, student.group(), &self.filters.student_search)
             })
@@ -123,10 +159,11 @@ impl ClassroomManager {
                     .unwrap_or_else(|| tr("Без имени"))
                     .to_owned();
                 let presence = student.presence_status();
+                let status = student.status();
                 let meta = if student.is_archived() {
-                    trf("архив · {0} · {1}", &[student.group(), presence.label()])
+                    trf("Архив · {0} · {1}", &[student.group(), status.label()])
                 } else {
-                    trf("{0} · {1}", &[student.group(), presence.label()])
+                    trf("{0} · {1}", &[student.group(), status.label()])
                 };
 
                 (
@@ -203,13 +240,13 @@ impl ClassroomManager {
         };
 
         Self::draw_student_header(ui, &view, palette);
-        self.draw_student_actions(ui, &view, student_id);
         Self::draw_student_task(ui, &view, palette);
         Self::draw_student_contacts(ui, &view);
         Self::draw_student_repositories(ui, &view, palette);
         Self::draw_student_activity(ui, &view);
 
         self.draw_notes(ui, view.user_id);
+        self.draw_student_actions(ui, &view, student_id);
     }
 
     fn draw_student_header(ui: &mut egui::Ui, view: &StudentView, palette: Palette) {
@@ -228,7 +265,7 @@ impl ClassroomManager {
         widgets::status_line(
             ui,
             widgets::presence_led(palette, view.presence),
-            view.presence.label(),
+            view.status.label(),
         );
         if view.archived {
             ui.label(
@@ -398,6 +435,7 @@ impl ClassroomManager {
             name: user.full_name.clone(),
             group: student.group().to_owned(),
             presence: student.presence_status(),
+            status: student.status(),
             archived: student.is_archived(),
             email: user.email.clone(),
             phone: user.phone.clone(),
@@ -509,7 +547,7 @@ impl ClassroomManager {
         for note in notes.iter().copied().take(self.filters.notes_limit) {
             let author = names.get(&note.sent_by).copied().unwrap_or("—");
             let edited = if note.edited_at.is_some() {
-                format!(" · {}", tr("изменено"))
+                format!(" · {}", tr("Изменено"))
             } else {
                 String::new()
             };

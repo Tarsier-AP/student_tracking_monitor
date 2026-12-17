@@ -7,8 +7,8 @@ use jiff::Timestamp;
 use crate::logic::assignment;
 use crate::models::note::MessageId;
 use crate::models::{
-    Computer, ComputerDetails, ComputerId, DomainError, Note, NoteBook, PresenceStatus, Role,
-    Student, StudentDetails, StudentId, UserId, WaitingQueue,
+    Computer, ComputerAvailability, ComputerDetails, ComputerId, DomainError, Note, NoteBook,
+    PresenceStatus, Role, Student, StudentDetails, StudentId, UserId, WaitingQueue,
 };
 
 use super::lab::Lab;
@@ -344,6 +344,26 @@ impl AppData {
         Ok(())
     }
 
+    pub fn seat_next_from_queue(&mut self, now: Timestamp) -> Result<(), String> {
+        let student_id = *self.queue.iter().next().ok_or(tr("Очередь пуста"))?;
+
+        let computer_id = {
+            let student = self
+                .roster
+                .student(student_id)
+                .ok_or(tr("Студент не найден"))?;
+
+            self.lab
+                .computers()
+                .iter()
+                .find(|computer| computer.can_seat(student).is_ok())
+                .map(|computer| computer.id)
+                .ok_or(tr("Нет свободных компьютеров"))?
+        };
+
+        self.assign(student_id, computer_id, now)
+    }
+
     // MARK: Creation
 
     pub fn add_student(&mut self, full_name: String, group: String) -> Result<StudentId, String> {
@@ -367,7 +387,20 @@ impl AppData {
 
     pub fn toggle_computer(&mut self, id: ComputerId, now: Timestamp) -> Result<(), String> {
         let released = self.lab.toggle_computer(id)?;
+        self.release_to_queue(released, now)
+    }
 
+    pub fn set_computer_availability(
+        &mut self,
+        id: ComputerId,
+        availability: ComputerAvailability,
+        now: Timestamp,
+    ) -> Result<(), String> {
+        let released = self.lab.set_computer_availability(id, availability)?;
+        self.release_to_queue(released, now)
+    }
+
+    fn release_to_queue(&mut self, released: Vec<StudentId>, now: Timestamp) -> Result<(), String> {
         for student_id in &released {
             let student = self
                 .roster
@@ -1779,5 +1812,53 @@ mod tests {
         data.schema_version = 2;
 
         assert!(data.validate().is_err());
+    }
+
+    #[test]
+    fn seat_next_from_queue_seats_head_on_free_computer() {
+        let mut data = sample_data();
+        let id = StudentId::new(10);
+
+        assert!(data.seat_next_from_queue(now()).is_err());
+
+        data.unassign(id, now()).unwrap();
+        data.seat_next_from_queue(later()).unwrap();
+
+        assert_eq!(data.lab.computers[0].students(), [id]);
+        assert_eq!(
+            data.roster.students[0].presence_status(),
+            PresenceStatus::AtComputer
+        );
+        assert!(data.queue.is_empty());
+
+        data.unassign(id, now()).unwrap();
+        data.set_computer_availability(ComputerId::new(5), ComputerAvailability::Offline, now())
+            .unwrap();
+        assert!(data.seat_next_from_queue(now()).is_err());
+    }
+
+    #[test]
+    fn maintenance_releases_seated_students_to_queue() {
+        let mut data = sample_data();
+
+        data.set_computer_availability(
+            ComputerId::new(5),
+            ComputerAvailability::Maintenance,
+            later(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            data.lab.computers[0].availability(),
+            ComputerAvailability::Maintenance
+        );
+        assert_eq!(
+            data.roster.students[0].presence_status(),
+            PresenceStatus::Waiting
+        );
+        assert_eq!(
+            data.queue.iter().copied().collect::<Vec<_>>(),
+            [StudentId::new(10)]
+        );
     }
 }

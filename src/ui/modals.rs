@@ -325,7 +325,7 @@ impl ClassroomManager {
                     .student_names()
                     .get(&id)
                     .copied()
-                    .unwrap_or_else(|| tr("студента"))
+                    .unwrap_or_else(|| tr("Студента"))
                     .to_owned();
                 let message = trf("{0} будет удалён без возможности восстановления.", &[&name]);
                 (
@@ -341,7 +341,7 @@ impl ClassroomManager {
                     .data()
                     .computer(id)
                     .map(|computer| computer.name().to_owned())
-                    .unwrap_or_else(|| tr("компьютер").to_owned());
+                    .unwrap_or_else(|| tr("Компьютер").to_owned());
                 let message = trf("{0} будет удалён без возможности восстановления.", &[&name]);
                 (
                     tr("Удалить компьютер"),

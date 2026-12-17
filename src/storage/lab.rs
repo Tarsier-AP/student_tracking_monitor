@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 use crate::i18n::{tr, trf};
 use crate::logic::layout;
 use crate::models::{
-    Computer, ComputerDetails, ComputerId, ComputerPosition, RoomLayout, StudentId,
+    Computer, ComputerAvailability, ComputerDetails, ComputerId, ComputerPosition, RoomLayout,
+    StudentId,
 };
 
 /// Компьютеры и их раскладка вместе со счётчиком id.
@@ -178,6 +179,17 @@ impl Lab {
             .computer_mut(id)
             .ok_or_else(|| tr("Компьютер не найден").to_string())?;
         computer.toggle()
+    }
+
+    pub fn set_computer_availability(
+        &mut self,
+        id: ComputerId,
+        availability: ComputerAvailability,
+    ) -> Result<Vec<StudentId>, String> {
+        let computer = self
+            .computer_mut(id)
+            .ok_or_else(|| tr("Компьютер не найден").to_string())?;
+        Ok(computer.set_availability(availability))
     }
 
     pub fn update_computer(

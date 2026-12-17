@@ -46,9 +46,9 @@ impl ComputerState {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Free => tr("свободен"),
-            Self::Partial => tr("есть места"),
-            Self::Full => tr("занят"),
+            Self::Free => tr("Свободен"),
+            Self::Partial => tr("Есть места"),
+            Self::Full => tr("Занят"),
             Self::Offline => ComputerAvailability::Offline.label(),
             Self::Maintenance => ComputerAvailability::Maintenance.label(),
         }
@@ -126,7 +126,7 @@ impl<'a> MapView<'a> {
 
         if let Some(code) = &computer.inventory_code() {
             text.push('\n');
-            text.push_str(&trf("инв. {0}", &[code]));
+            text.push_str(&trf("Инв. {0}", &[code]));
         }
 
         if let Some(mac) = &computer.mac() {
@@ -275,7 +275,7 @@ impl ClassroomManager {
             ui.available_width(),
             tr("Занятые места"),
             &format!("{}/{}", stats.occupied, stats.total_seats),
-            &trf("свободно {0}", &[&free_seats]),
+            &trf("Свободно {0}", &[&free_seats]),
             Some(if stats.total_seats == 0 {
                 0.0
             } else {
@@ -343,7 +343,7 @@ impl ClassroomManager {
             .collect();
 
         let preview = if names.is_empty() {
-            tr("никого").to_owned()
+            tr("Никого").to_owned()
         } else {
             names.join(", ")
         };

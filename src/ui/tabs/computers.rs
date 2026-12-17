@@ -120,7 +120,7 @@ impl ClassroomManager {
                 let max = computer.max_student();
                 let meta = if computer.is_archived() {
                     trf(
-                        "архив · {0} · {1}/{2} · {3}",
+                        "Архив · {0} · {1}/{2} · {3}",
                         &[
                             computer.room(),
                             &occupied.to_string(),
@@ -284,6 +284,23 @@ impl ClassroomManager {
                 }
             }
 
+            let can_set_maintenance = view.availability != ComputerAvailability::Maintenance
+                && (view.availability == ComputerAvailability::Offline || view.occupied == 0);
+
+            if can_set_maintenance
+                && widgets::small_button(ui, tr("В обслуживание"), ButtonKind::Quiet, true)
+                    .clicked()
+            {
+                let result = self.session.change(|data| {
+                    data.set_computer_availability(
+                        computer_id,
+                        ComputerAvailability::Maintenance,
+                        Timestamp::now(),
+                    )
+                });
+                self.report(result, tr("Состояние компьютера изменено"));
+            }
+
             if widgets::small_button(ui, tr("Изменить"), ButtonKind::Secondary, true).clicked()
             {
                 self.start_computer_edit(computer_id);
@@ -317,7 +334,6 @@ impl ClassroomManager {
             }
         });
     }
-
     fn draw_computer_hardware(ui: &mut eframe::egui::Ui, view: &ComputerView, palette: Palette) {
         widgets::section_title(ui, tr("Оборудование"));
         let mut rows = Vec::new();

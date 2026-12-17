@@ -25,9 +25,9 @@ pub enum TaskStatus {
 impl PresenceStatus {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Absent => tr("нет"),
-            Self::Waiting => tr("в очереди"),
-            Self::AtComputer => tr("за компьютером"),
+            Self::Absent => tr("Нет"),
+            Self::Waiting => tr("В очереди"),
+            Self::AtComputer => tr("За компьютером"),
         }
     }
 }
@@ -35,9 +35,9 @@ impl PresenceStatus {
 impl TaskStatus {
     pub fn label(self) -> &'static str {
         match self {
-            Self::NotStarted => tr("не начато"),
-            Self::InProgress => tr("в работе"),
-            Self::Done => tr("готово"),
+            Self::NotStarted => tr("Не начато"),
+            Self::InProgress => tr("В работе"),
+            Self::Done => tr("Готово"),
         }
     }
 }
@@ -72,6 +72,41 @@ pub struct Student {
     last_visit: Option<Timestamp>,
     last_exit: Option<Timestamp>,
     is_archived: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StudentStatus {
+    Absent,
+    Waiting,
+    AtComputer,
+    Working,
+}
+
+impl StudentStatus {
+    pub const ALL: [Self; 4] = [Self::Absent, Self::Waiting, Self::AtComputer, Self::Working];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Absent => PresenceStatus::Absent.label(),
+            Self::Waiting => PresenceStatus::Waiting.label(),
+            Self::AtComputer => PresenceStatus::AtComputer.label(),
+            Self::Working => tr("Выполняет задание"),
+        }
+    }
+
+    pub fn in_class(self) -> bool {
+        !matches!(self, Self::Absent)
+    }
+}
+
+impl From<PresenceStatus> for StudentStatus {
+    fn from(status: PresenceStatus) -> Self {
+        match status {
+            PresenceStatus::Absent => Self::Absent,
+            PresenceStatus::Waiting => Self::Waiting,
+            PresenceStatus::AtComputer => Self::AtComputer,
+        }
+    }
 }
 
 impl Student {
@@ -194,6 +229,19 @@ impl Student {
 
     pub fn restore(&mut self) {
         self.is_archived = false;
+    }
+
+    pub fn status(&self) -> StudentStatus {
+        if self.presence_status == PresenceStatus::AtComputer
+            && self
+                .task
+                .as_ref()
+                .is_some_and(|task| task.status == TaskStatus::InProgress)
+        {
+            StudentStatus::Working
+        } else {
+            self.presence_status.into()
+        }
     }
 }
 
@@ -804,5 +852,26 @@ mod tests {
 
         assert!(result.is_err());
         assert_eq!(student.repositories, vec![original]);
+    }
+
+    #[test]
+    fn student_status_is_working_while_task_in_progress_at_computer() {
+        let mut student = create_student();
+
+        student.occupy();
+        assert_eq!(student.status(), StudentStatus::AtComputer);
+
+        student
+            .set_task(Task {
+                title: "Задача".into(),
+                redmine_url: None,
+                status: TaskStatus::InProgress,
+                deadline: None,
+            })
+            .unwrap();
+        assert_eq!(student.status(), StudentStatus::Working);
+
+        student.leave();
+        assert_eq!(student.status(), StudentStatus::Absent);
     }
 }
