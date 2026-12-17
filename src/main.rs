@@ -16,11 +16,13 @@ const DEFAULT_DATA_DIR: &str = "classroom_data";
 fn main() -> eframe::Result {
     let (dir, store) = match std::env::args().nth(1).map(PathBuf::from) {
         Some(dir) => {
+            let dir = std::path::absolute(&dir).unwrap_or(dir);
             let store = storage::dir_store::JsonDirStore::new(dir.clone());
             (dir, store)
         }
         None => {
             let dir = PathBuf::from(DEFAULT_DATA_DIR);
+            let dir = std::path::absolute(&dir).unwrap_or(dir);
             let store = storage::dir_store::JsonDirStore::open(dir.clone());
             (dir, store)
         }
