@@ -1,9 +1,11 @@
 use eframe::egui;
 use eframe::egui::style::WidgetVisuals;
 use eframe::egui::{
-    Color32, CornerRadius, FontId, Margin, Shadow, Stroke, TextStyle, Theme, ThemePreference,
+    Color32, CornerRadius, FontId, Id, Margin, Shadow, Stroke, TextStyle, Theme, ThemePreference,
     Visuals,
 };
+
+use super::widgets::blend;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Palette {
@@ -69,10 +71,98 @@ const LIGHT: Palette = Palette {
     error: Color32::from_rgb(0xdc, 0x26, 0x26),
 };
 
+const THEME_ANIMATION_SECS: f32 = 0.18;
+
+#[derive(Clone, Copy)]
+struct FrameTheme {
+    palette: Palette,
+    dark: bool,
+}
+
+fn animation_id() -> Id {
+    Id::unique("stm_theme_animation")
+}
+
+fn state_id() -> Id {
+    Id::unique("stm_theme_state")
+}
+
+fn dirty_id() -> Id {
+    Id::unique("stm_theme_visuals_dirty")
+}
+
+fn blend_palette(from: Palette, to: Palette, t: f32) -> Palette {
+    Palette {
+        bg: blend(from.bg, to.bg, t),
+        card: blend(from.card, to.card, t),
+        raised: blend(from.raised, to.raised, t),
+        raised_hover: blend(from.raised_hover, to.raised_hover, t),
+        hairline: blend(from.hairline, to.hairline, t),
+        hairline_strong: blend(from.hairline_strong, to.hairline_strong, t),
+        text: blend(from.text, to.text, t),
+        secondary: blend(from.secondary, to.secondary, t),
+        muted: blend(from.muted, to.muted, t),
+        accent: blend(from.accent, to.accent, t),
+        accent_fill: blend(from.accent_fill, to.accent_fill, t),
+        on_accent: blend(from.on_accent, to.on_accent, t),
+        green: blend(from.green, to.green, t),
+        amber: blend(from.amber, to.amber, t),
+        red: blend(from.red, to.red, t),
+        gray: blend(from.gray, to.gray, t),
+        yellow: blend(from.yellow, to.yellow, t),
+        error: blend(from.error, to.error, t),
+    }
+}
+
 pub(crate) fn palette(ctx: &egui::Context) -> Palette {
-    match ctx.theme() {
-        Theme::Dark => DARK,
-        Theme::Light => LIGHT,
+    if let Some(state) = ctx.data(|d| d.get_temp::<FrameTheme>(state_id())) {
+        state.palette
+    } else {
+        match ctx.theme() {
+            Theme::Dark => DARK,
+            Theme::Light => LIGHT,
+        }
+    }
+}
+
+pub(crate) fn begin_frame(ctx: &egui::Context) -> bool {
+    let theme = ctx.theme();
+    let dark = theme == Theme::Dark;
+    let t = ctx.animate_bool_with_time(animation_id(), dark, THEME_ANIMATION_SECS);
+
+    let palette = if t <= 0.0 {
+        LIGHT
+    } else if t >= 1.0 {
+        DARK
+    } else {
+        let eased = t * t * (3.0 - 2.0 * t);
+        blend_palette(LIGHT, DARK, eased)
+    };
+
+    ctx.data_mut(|d| d.insert_temp(state_id(), FrameTheme { palette, dark }));
+
+    if (0.0..1.0).contains(&t) {
+        ctx.set_visuals_of(theme, visuals(palette, dark));
+        ctx.data_mut(|d| d.insert_temp(dirty_id(), true));
+        true
+    } else if ctx.data(|d| d.get_temp::<bool>(dirty_id()).unwrap_or(false)) {
+        ctx.set_visuals_of(Theme::Dark, visuals(DARK, true));
+        ctx.set_visuals_of(Theme::Light, visuals(LIGHT, false));
+        ctx.data_mut(|d| d.insert_temp(dirty_id(), false));
+        true
+    } else {
+        false
+    }
+}
+
+/// Starts the animation next frame when the theme changed mid-frame.
+pub(crate) fn end_frame(ctx: &egui::Context) {
+    let dark = ctx.theme() == Theme::Dark;
+    let changed = ctx
+        .data(|d| d.get_temp::<FrameTheme>(state_id()))
+        .is_some_and(|state| state.dark != dark);
+    if changed {
+        ctx.request_repaint();
     }
 }
 
@@ -203,4 +293,19 @@ fn visuals(palette: Palette, dark: bool) -> Visuals {
     visuals.widgets.open = visuals.widgets.hovered;
 
     visuals
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn palette_blend_interpolates_colors() {
+        assert_eq!(blend_palette(LIGHT, DARK, 0.0).bg, LIGHT.bg);
+        assert_eq!(blend_palette(LIGHT, DARK, 1.0).bg, DARK.bg);
+
+        let mid = blend_palette(LIGHT, DARK, 0.5);
+        assert_eq!(mid.bg, blend(LIGHT.bg, DARK.bg, 0.5));
+        assert!(DARK.bg.r() < mid.bg.r() && mid.bg.r() < LIGHT.bg.r());
+    }
 }

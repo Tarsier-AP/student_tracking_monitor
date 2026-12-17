@@ -709,6 +709,11 @@ impl ClassroomManager {
 
 impl eframe::App for ClassroomManager {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if theme::begin_frame(ui.ctx()) {
+            let style = ui.ctx().global_style();
+            ui.set_style(style);
+        }
+
         self.draw_header(ui);
         self.draw_status(ui);
         self.draw_body(ui);
@@ -716,6 +721,7 @@ impl eframe::App for ClassroomManager {
         let ctx = ui.ctx().clone();
         self.draw_modals(&ctx);
         self.notifier.expire(&ctx);
+        theme::end_frame(&ctx);
     }
 
     fn on_exit(&mut self, _gl: std::option::Option<&eframe::glow::Context>) {
