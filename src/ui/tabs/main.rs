@@ -186,24 +186,30 @@ impl ClassroomManager {
     pub(crate) fn draw_main(&mut self, ui: &mut egui::Ui) {
         let rail_width = 300.0;
         let gap = 24.0;
-        let map_width = (ui.available_width() - rail_width - gap).max(360.0);
         let height = ui.available_height();
 
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(
-                egui::vec2(map_width, height),
-                Layout::top_down(Align::Min),
-                |ui| self.draw_map_column(ui),
-            );
-            ui.add_space(gap);
+        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
             ui.allocate_ui_with_layout(
                 egui::vec2(rail_width, height),
                 Layout::top_down(Align::Min),
                 |ui| {
+                    ui.set_width(rail_width);
                     egui::ScrollArea::vertical()
                         .id_salt("main_rail")
                         .auto_shrink([false, false])
                         .show(ui, |ui| self.draw_summary_rail(ui));
+                },
+            );
+
+            ui.add_space(gap);
+
+            let map_width = ui.available_width();
+            ui.allocate_ui_with_layout(
+                egui::vec2(map_width, height),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    ui.set_width(map_width);
+                    self.draw_map_column(ui);
                 },
             );
         });
