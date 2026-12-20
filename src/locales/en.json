@@ -260,6 +260,8 @@
   "Не удалось прочитать {0}: {1}": "Failed to read {0}: {1}",
   "Не удалось сериализовать {0}: {1}": "Failed to serialize {0}: {1}",
   "Не удалось создать {0}: {1}": "Failed to create {0}: {1}",
+  "Не удалось сохранить {0}: {1}": "Failed to save {0}: {1}",
+  "Поколение данных {0} не найдено": "Data generation {0} not found",
   "Файл {0} не найден": "File {0} not found",
   "Файл {0} повреждён: {1}": "File {0} is corrupted: {1}",
   "Файл создан в более новой версии приложения (schema_version {0}). Обновите приложение.": "The file was created by a newer version of the app (schema_version {0}). Update the app.",
