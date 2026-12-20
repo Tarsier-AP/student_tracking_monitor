@@ -138,6 +138,18 @@ struct Notifier {
     at: Option<Instant>,
 }
 
+#[derive(Default)]
+struct ClosePrompt {
+    error: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClosePromptAction {
+    Cancel,
+    Retry,
+    Discard,
+}
+
 impl Notifier {
     fn set(&mut self, text: String, is_error: bool) {
         self.message = Some(text);
@@ -176,6 +188,8 @@ pub struct ClassroomManager {
     selection: Selection,
     filters: Filters,
     forms: Forms,
+    close_prompt: Option<ClosePrompt>,
+    discard_close: bool,
 }
 
 impl ClassroomManager {
@@ -203,6 +217,79 @@ impl ClassroomManager {
             },
             filters: Filters::default(),
             forms: Forms::default(),
+            close_prompt: None,
+            discard_close: false,
+        }
+    }
+
+    fn handle_close_request(&mut self, ctx: &egui::Context) {
+        let close_requested = ctx.input(|input| input.viewport().close_requested());
+
+        if self.intercept_close_request(close_requested) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+    }
+
+    fn intercept_close_request(&mut self, close_requested: bool) -> bool {
+        if !close_requested {
+            return false;
+        }
+
+        if self.discard_close {
+            self.discard_close = false;
+            return false;
+        }
+
+        if !self.session.is_dirty() {
+            return false;
+        }
+
+        self.close_prompt.get_or_insert_default();
+        true
+    }
+
+    fn retry_close_save(&mut self) -> Result<(), String> {
+        match self.session.flush() {
+            Ok(()) => {
+                self.close_prompt = None;
+                Ok(())
+            }
+            Err(error) => {
+                if let Some(prompt) = &mut self.close_prompt {
+                    prompt.error = Some(error.clone());
+                }
+                self.notifier.set(error.clone(), true);
+                Err(error)
+            }
+        }
+    }
+
+    fn cancel_close(&mut self) {
+        self.close_prompt = None;
+    }
+
+    fn discard_and_close(&mut self) {
+        self.close_prompt = None;
+        self.discard_close = true;
+    }
+
+    fn apply_close_prompt_action(
+        &mut self,
+        ctx: &egui::Context,
+        action: Option<ClosePromptAction>,
+    ) {
+        match action {
+            Some(ClosePromptAction::Cancel) => self.cancel_close(),
+            Some(ClosePromptAction::Retry) => {
+                if self.retry_close_save().is_ok() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+            Some(ClosePromptAction::Discard) => {
+                self.discard_and_close();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            None => {}
         }
     }
 
@@ -712,6 +799,10 @@ impl ClassroomManager {
 }
 
 impl eframe::App for ClassroomManager {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.handle_close_request(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if theme::begin_frame(ui.ctx()) {
             let style = ui.ctx().global_style();
@@ -727,10 +818,6 @@ impl eframe::App for ClassroomManager {
         self.notifier.expire(&ctx);
         theme::end_frame(&ctx);
     }
-
-    fn on_exit(&mut self, _gl: std::option::Option<&eframe::glow::Context>) {
-        let _ = self.session.flush();
-    }
 }
 
 fn role_label(role: Role) -> &'static str {
@@ -739,5 +826,191 @@ fn role_label(role: Role) -> &'static str {
         Role::Supervisor => tr("Руководитель"),
         Role::Mentor => tr("Ментор"),
         Role::Student => tr("Студент"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::data::AppData;
+    use crate::storage::store::MemoryStore;
+
+    fn manager(store: MemoryStore) -> ClassroomManager {
+        let session = Session::open(Box::new(store));
+        ClassroomManager::new(session, Settings::default(), PathBuf::from("."))
+    }
+
+    fn dirty_manager() -> (ClassroomManager, MemoryStore) {
+        let store = MemoryStore::new(AppData::default());
+        store.set_fail_saves(true);
+        let mut manager = manager(store.clone());
+
+        let result = manager.session.change(|data| {
+            data.add_user(String::from("Иван Иванов"), Role::Mentor)?;
+            Ok(())
+        });
+
+        assert!(result.is_err());
+        assert!(manager.session.is_dirty());
+        assert_eq!(manager.session.data().roster().users().len(), 1);
+        assert_eq!(store.stored_data().roster().users().len(), 0);
+
+        (manager, store)
+    }
+
+    fn close_request_commands(
+        manager: &mut ClassroomManager,
+        ctx: &egui::Context,
+    ) -> Vec<egui::ViewportCommand> {
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .expect("root viewport")
+            .events
+            .push(egui::ViewportEvent::Close);
+
+        let mut output = ctx.run_logic(&input, |ctx| manager.handle_close_request(ctx));
+        output
+            .viewport_commands
+            .remove(&egui::ViewportId::ROOT)
+            .unwrap_or_default()
+    }
+
+    fn action_commands(
+        manager: &mut ClassroomManager,
+        ctx: &egui::Context,
+        action: ClosePromptAction,
+    ) -> Vec<egui::ViewportCommand> {
+        let input = egui::RawInput::default();
+        let mut output = ctx.run_logic(&input, |ctx| {
+            manager.apply_close_prompt_action(ctx, Some(action));
+        });
+        output
+            .viewport_commands
+            .remove(&egui::ViewportId::ROOT)
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn close_with_clean_session_is_not_intercepted() {
+        let store = MemoryStore::new(AppData::default());
+        let mut manager = manager(store);
+        let ctx = egui::Context::default();
+
+        assert!(!manager.session.is_dirty());
+        assert!(!manager.intercept_close_request(true));
+        assert!(manager.close_prompt.is_none());
+
+        let commands = close_request_commands(&mut manager, &ctx);
+        assert!(!commands.contains(&egui::ViewportCommand::CancelClose));
+    }
+
+    #[test]
+    fn close_with_read_only_session_is_not_intercepted() {
+        let store = MemoryStore::default();
+        store.set_fail_load(true);
+        let mut manager = manager(store);
+        let ctx = egui::Context::default();
+
+        assert!(manager.session.read_only().is_some());
+        assert!(!manager.session.is_dirty());
+        assert!(!manager.intercept_close_request(true));
+        assert!(manager.close_prompt.is_none());
+
+        let commands = close_request_commands(&mut manager, &ctx);
+        assert!(!commands.contains(&egui::ViewportCommand::CancelClose));
+    }
+
+    #[test]
+    fn close_with_dirty_session_waits_for_successful_retry() {
+        let (mut manager, store) = dirty_manager();
+        let ctx = egui::Context::default();
+
+        let commands = close_request_commands(&mut manager, &ctx);
+        assert!(commands.contains(&egui::ViewportCommand::CancelClose));
+        assert!(manager.close_prompt.is_some());
+        assert!(manager.session.is_dirty());
+
+        store.set_fail_saves(false);
+        let commands = action_commands(&mut manager, &ctx, ClosePromptAction::Retry);
+
+        assert!(commands.contains(&egui::ViewportCommand::Close));
+        assert!(!commands.contains(&egui::ViewportCommand::CancelClose));
+        assert!(!manager.session.is_dirty());
+        assert!(manager.close_prompt.is_none());
+        assert_eq!(store.stored_data().roster().users().len(), 1);
+
+        let commands = close_request_commands(&mut manager, &ctx);
+        assert!(!commands.contains(&egui::ViewportCommand::CancelClose));
+    }
+
+    #[test]
+    fn failed_retry_keeps_changes_and_blocks_close() {
+        let (mut manager, store) = dirty_manager();
+        let ctx = egui::Context::default();
+
+        let commands = close_request_commands(&mut manager, &ctx);
+        assert!(commands.contains(&egui::ViewportCommand::CancelClose));
+
+        let commands = action_commands(&mut manager, &ctx, ClosePromptAction::Retry);
+
+        assert!(!commands.contains(&egui::ViewportCommand::Close));
+        assert!(manager.session.is_dirty());
+        assert!(manager.close_prompt.is_some());
+        assert!(manager.close_prompt.as_ref().unwrap().error.is_some());
+        assert_eq!(manager.session.data().roster().users().len(), 1);
+        assert_eq!(store.stored_data().roster().users().len(), 0);
+
+        let commands = close_request_commands(&mut manager, &ctx);
+        assert!(commands.contains(&egui::ViewportCommand::CancelClose));
+    }
+
+    #[test]
+    fn cancel_close_preserves_dirty_changes() {
+        let (mut manager, store) = dirty_manager();
+        let ctx = egui::Context::default();
+
+        let commands = close_request_commands(&mut manager, &ctx);
+        assert!(commands.contains(&egui::ViewportCommand::CancelClose));
+
+        let commands = action_commands(&mut manager, &ctx, ClosePromptAction::Cancel);
+
+        assert!(!commands.contains(&egui::ViewportCommand::Close));
+        assert!(manager.close_prompt.is_none());
+        assert!(manager.session.is_dirty());
+        assert_eq!(manager.session.data().roster().users().len(), 1);
+        assert_eq!(store.stored_data().roster().users().len(), 0);
+
+        let commands = close_request_commands(&mut manager, &ctx);
+        assert!(commands.contains(&egui::ViewportCommand::CancelClose));
+    }
+
+    #[test]
+    fn explicit_discard_is_the_only_dirty_close_without_save() {
+        let (mut manager, store) = dirty_manager();
+        let ctx = egui::Context::default();
+
+        let commands = close_request_commands(&mut manager, &ctx);
+        assert!(commands.contains(&egui::ViewportCommand::CancelClose));
+
+        let commands = action_commands(&mut manager, &ctx, ClosePromptAction::Discard);
+        assert!(commands.contains(&egui::ViewportCommand::Close));
+        assert!(manager.discard_close);
+        assert!(manager.close_prompt.is_none());
+
+        let commands = close_request_commands(&mut manager, &ctx);
+        assert!(!commands.contains(&egui::ViewportCommand::CancelClose));
+        assert!(!manager.discard_close);
+
+        let commands = close_request_commands(&mut manager, &ctx);
+        assert!(commands.contains(&egui::ViewportCommand::CancelClose));
+        assert!(manager.close_prompt.is_some());
+
+        store.set_fail_saves(false);
+        <ClassroomManager as eframe::App>::on_exit(&mut manager, None);
+
+        assert!(manager.session.is_dirty());
+        assert_eq!(store.stored_data().roster().users().len(), 0);
     }
 }

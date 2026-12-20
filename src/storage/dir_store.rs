@@ -788,10 +788,10 @@ mod tests {
 
         store.save(&original).unwrap();
 
-        for index in 0..FILE_NAMES.len() {
+        for &file_name in &FILE_NAMES {
             let mut failing = JsonDirStore::new(dir.path());
             failing.load().unwrap();
-            failing.fail_at = Some(FailPoint::AfterFile(FILE_NAMES[index]));
+            failing.fail_at = Some(FailPoint::AfterFile(file_name));
 
             assert!(failing.save(&updated).is_err());
 
