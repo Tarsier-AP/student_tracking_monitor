@@ -141,6 +141,8 @@
   "Расположение этого компьютера не найдено": "This computer's position was not found",
   "Расположение этого компьютера уже существует": "This computer's position already exists",
   "Эта клетка уже занята другим компьютером": "This cell is already occupied by another computer",
+  "На карте нет свободных клеток": "The map has no free cells",
+  "Координаты клетки раскладки вне карты {0}×{0}": "Layout cell coordinates are outside the {0}×{0} map",
   "Компьютер перемещён": "Computer moved",
   "Выбранный компьютер": "Selected computer",
   "Занято {0} из {1}": "Occupied {0} of {1}",

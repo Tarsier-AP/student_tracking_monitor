@@ -7,6 +7,7 @@ use eframe::egui::{
 use jiff::Timestamp;
 
 use crate::i18n::{tr, trf};
+use crate::logic::layout;
 use crate::models::{Computer, ComputerAvailability, ComputerId, Student, StudentId};
 use crate::ui::ClassroomManager;
 use crate::ui::theme::{Palette, palette};
@@ -94,8 +95,8 @@ impl<'a> MapView<'a> {
                 continue;
             }
 
-            columns = columns.max(position.grid_x + 1);
-            rows = rows.max(position.grid_y + 1);
+            columns = columns.max(layout::bounded_extent(position.grid_x, 1));
+            rows = rows.max(layout::bounded_extent(position.grid_y, 1));
 
             cells.insert((position.grid_x, position.grid_y), computer);
         }
@@ -558,8 +559,8 @@ fn draw_cells(
 ) {
     let palette = palette(ui.ctx());
     let dragging = egui::DragAndDrop::has_payload_of_type::<ComputerId>(ui.ctx());
-    let rows = map.rows + u64::from(dragging);
-    let columns = map.columns + u64::from(dragging);
+    let rows = layout::bounded_extent(map.rows, u64::from(dragging));
+    let columns = layout::bounded_extent(map.columns, u64::from(dragging));
 
     egui::Grid::new("classroom_map")
         .spacing([8.0, 8.0])

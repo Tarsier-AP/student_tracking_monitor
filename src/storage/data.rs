@@ -595,7 +595,8 @@ mod tests {
     use crate::models::note::{MAX_MESSAGE_LEN, MessageId};
     use crate::models::student::{Task, TaskStatus};
     use crate::models::{
-        ComputerAvailability, ComputerPosition, Note, PresenceStatus, Role, StudentId, User, UserId,
+        ComputerAvailability, ComputerPosition, MAX_GRID_DIMENSION, Note, PresenceStatus, Role,
+        StudentId, User, UserId,
     };
     use url::Url;
 
@@ -824,6 +825,26 @@ mod tests {
         let data: AppData = serde_json::from_value(value).unwrap();
 
         assert!(data.validate().is_err());
+    }
+
+    #[test]
+    fn validation_rejects_layout_coordinates_past_bound() {
+        let mut data = sample_data();
+        data.lab.room_layout.positions[0].grid_x = MAX_GRID_DIMENSION;
+
+        let error = data.validate().unwrap_err();
+
+        assert!(error.contains(&MAX_GRID_DIMENSION.to_string()));
+    }
+
+    #[test]
+    fn finish_load_rejects_u64_max_layout_coordinate() {
+        let mut data = sample_data();
+        data.lab.room_layout.positions[0].grid_y = u64::MAX;
+
+        let error = data.finish_load().unwrap_err();
+
+        assert!(error.contains(&MAX_GRID_DIMENSION.to_string()));
     }
 
     #[test]

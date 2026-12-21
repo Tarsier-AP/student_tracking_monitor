@@ -68,6 +68,8 @@ impl Lab {
         let mut cells = HashSet::new();
 
         for position in &self.room_layout.positions {
+            position.validate_bounds()?;
+
             if !computer_ids.contains(&position.computer_id) {
                 return Err(tr("Раскладка ссылается на неизвестный компьютер").to_owned());
             }
@@ -112,6 +114,10 @@ impl Lab {
     // MARK: Layout
 
     pub fn normalize_layout(&mut self) -> Result<bool, String> {
+        for position in &self.room_layout.positions {
+            position.validate_bounds()?;
+        }
+
         let placed: HashSet<ComputerId> = self
             .room_layout
             .positions
@@ -127,7 +133,9 @@ impl Lab {
                 continue;
             }
 
-            let (grid_x, grid_y) = cursor.next_free();
+            let Some((grid_x, grid_y)) = cursor.next_free() else {
+                return Err(tr("На карте нет свободных клеток").to_owned());
+            };
             missing.push(ComputerPosition::new(computer.id, grid_x, grid_y));
         }
 
@@ -161,10 +169,12 @@ impl Lab {
             seats,
         )?;
 
+        let (grid_x, grid_y) = layout::next_free_position(&self.room_layout)
+            .ok_or_else(|| tr("На карте нет свободных клеток").to_owned())?;
+
         let id = self.new_computer_id();
         computer.id = id;
 
-        let (grid_x, grid_y) = layout::next_free_position(&self.room_layout);
         self.room_layout
             .add_position(ComputerPosition::new(id, grid_x, grid_y))?;
         self.computers.push(computer);
@@ -248,6 +258,7 @@ impl Lab {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::MAX_GRID_DIMENSION;
 
     #[test]
     fn add_computer_numbers_ids_and_places_each_one() {
@@ -318,5 +329,60 @@ mod tests {
 
         assert!(lab.computers.is_empty());
         assert!(lab.room_layout.positions.is_empty());
+    }
+
+    #[test]
+    fn validate_accepts_coordinates_at_bound() {
+        let mut lab = Lab::default();
+        let id = lab.add_computer("PC-01".into(), "101".into(), 2).unwrap();
+        let max = MAX_GRID_DIMENSION - 1;
+
+        lab.move_position(id, max, max).unwrap();
+
+        assert!(lab.validate().is_ok());
+    }
+
+    #[test]
+    fn validate_rejects_coordinates_past_bound() {
+        let mut lab = Lab::default();
+        let id = lab.add_computer("PC-01".into(), "101".into(), 2).unwrap();
+        lab.room_layout.positions[0] = ComputerPosition::new(id, MAX_GRID_DIMENSION, 0);
+
+        let error = lab.validate().unwrap_err();
+
+        assert!(error.contains(&MAX_GRID_DIMENSION.to_string()));
+    }
+
+    #[test]
+    fn normalize_layout_rejects_out_of_bounds_position() {
+        let mut lab = Lab::default();
+        let id = lab.add_computer("PC-01".into(), "101".into(), 2).unwrap();
+        let position = ComputerPosition::new(id, MAX_GRID_DIMENSION, 0);
+        lab.room_layout.positions[0] = position;
+
+        assert!(lab.normalize_layout().is_err());
+        assert_eq!(lab.room_layout.positions, vec![position]);
+    }
+
+    #[test]
+    fn add_computer_fails_when_auto_placement_is_full() {
+        let mut lab = Lab::default();
+
+        for grid_y in 0..MAX_GRID_DIMENSION {
+            for grid_x in 0..layout::GRID_SIZE {
+                let id = ComputerId(grid_y * layout::GRID_SIZE + grid_x + 1);
+                lab.room_layout
+                    .add_position(ComputerPosition::new(id, grid_x, grid_y))
+                    .unwrap();
+            }
+        }
+
+        let count = lab.room_layout.positions.len();
+        let result = lab.add_computer("PC-full".into(), "101".into(), 2);
+
+        assert!(result.is_err());
+        assert!(lab.computers.is_empty());
+        assert_eq!(lab.next_computer_id, 0);
+        assert_eq!(lab.room_layout.positions.len(), count);
     }
 }
