@@ -5,10 +5,10 @@ use serde::{Deserialize, Serialize};
 use jiff::Timestamp;
 
 use crate::logic::assignment;
-use crate::models::note::MessageId;
+use crate::models::note::{MessageId, message_error};
 use crate::models::{
-    Computer, ComputerAvailability, ComputerDetails, ComputerId, DomainError, Note, NoteBook,
-    PresenceStatus, Role, Student, StudentDetails, StudentId, UserId, WaitingQueue,
+    Computer, ComputerAvailability, ComputerDetails, ComputerId, Note, NoteBook, PresenceStatus,
+    Role, Student, StudentDetails, StudentId, UserId, WaitingQueue,
 };
 
 use super::lab::Lab;
@@ -87,6 +87,26 @@ impl AppData {
 
         self.lab.validate()?;
 
+        if let Some(user_id) = self.current_user {
+            let Some(index) = self.roster.user_index(user_id) else {
+                #[rustfmt::skip]
+                return Err(trf("Текущий пользователь {0} не найден", &[
+                    &user_id.0.to_string(),
+                ]));
+            };
+
+            if self.roster.users[index].is_archived {
+                #[rustfmt::skip]
+                return Err(trf("Текущий пользователь {0} в архиве", &[
+                    &user_id.0.to_string(),
+                ]));
+            }
+
+            if self.roster.users[index].role == Role::Student {
+                return Err(tr("Студент не может быть текущим пользователем").into());
+            }
+        }
+
         let mut assigned = HashSet::new();
 
         let students: HashMap<StudentId, &Student> = self
@@ -106,6 +126,12 @@ impl AppData {
                 }
 
                 match students.get(student_id) {
+                    Some(student) if student.is_archived() => {
+                        #[rustfmt::skip]
+                        return Err(trf("Студент {0} в архиве, но сидит за компьютером", &[
+                            &student_id.0.to_string(),
+                        ]));
+                    }
                     Some(student) if student.presence_status() == PresenceStatus::AtComputer => {}
                     Some(_) => {
                         #[rustfmt::skip]
@@ -503,17 +529,7 @@ impl AppData {
 
         self.notebook
             .add(sent_by, sent_to, message, created_at)
-            .map_err(Self::note_error)
-    }
-
-    fn note_error(error: DomainError) -> String {
-        match error {
-            DomainError::EmptyNoteMessage => tr("Заметка не может быть пустой").to_owned(),
-            DomainError::NoteMessageTooLong { max } => {
-                trf("Сообщение длиннее {0} символов", &[&max.to_string()])
-            }
-            DomainError::NoteNotFound => tr("Заметка не найдена").to_owned(),
-        }
+            .map_err(message_error)
     }
 
     pub fn edit_note(
@@ -533,7 +549,7 @@ impl AppData {
 
         self.notebook
             .edit(id, message, edited_at)
-            .map_err(Self::note_error)
+            .map_err(message_error)
     }
 
     pub fn can_edit_note(&self, note: &Note) -> bool {
@@ -595,9 +611,10 @@ mod tests {
     use crate::models::note::{MAX_MESSAGE_LEN, MessageId};
     use crate::models::student::{Task, TaskStatus};
     use crate::models::{
-        ComputerAvailability, ComputerPosition, MAX_GRID_DIMENSION, Note, PresenceStatus, Role,
-        StudentId, User, UserId,
+        ComputerAvailability, ComputerPosition, MAX_GRID_DIMENSION, MAX_TEXT_LEN, Note,
+        PresenceStatus, Role, StudentId, User, UserId,
     };
+    use serde_json::json;
     use url::Url;
 
     fn later() -> Timestamp {
@@ -664,6 +681,28 @@ mod tests {
             .unwrap();
 
         data
+    }
+
+    fn finish_load_fixture(mutate: impl FnOnce(&mut serde_json::Value)) -> Result<AppData, String> {
+        let mut value = serde_json::to_value(sample_data()).unwrap();
+        mutate(&mut value);
+        let data: AppData = serde_json::from_value(value).expect("fixture must deserialize");
+        data.finish_load()
+    }
+
+    fn assert_finish_load_rejects(label: &str, mutate: impl FnOnce(&mut serde_json::Value)) {
+        let result = finish_load_fixture(mutate);
+        let Some(error) = result.err() else {
+            panic!("{label} should be rejected");
+        };
+
+        assert!(!error.is_empty(), "{label} must return an error message");
+    }
+
+    fn assert_finish_load_accepts(label: &str, mutate: impl FnOnce(&mut serde_json::Value)) {
+        if let Err(error) = finish_load_fixture(mutate) {
+            panic!("{label} should be accepted: {error}");
+        }
     }
 
     #[test]
@@ -1880,6 +1919,351 @@ mod tests {
         assert_eq!(
             data.queue.iter().copied().collect::<Vec<_>>(),
             [StudentId::new(10)]
+        );
+    }
+
+    #[test]
+    fn finish_load_rejects_invalid_user_fields_from_json() {
+        assert_finish_load_rejects("empty user full_name", |value| {
+            value["users"][0]["full_name"] = json!("   ");
+        });
+
+        for email in [
+            "plain",
+            "a@b@c",
+            "@example.com",
+            "user@",
+            " @ ",
+            "user @example.com",
+            " user@example.com ",
+        ] {
+            assert_finish_load_rejects("invalid user email", |value| {
+                value["users"][0]["email"] = json!(email);
+            });
+        }
+
+        assert_finish_load_rejects("too long user email", |value| {
+            value["users"][0]["email"] = json!(format!("{}@a", "x".repeat(253)));
+        });
+
+        for phone in ["123_456", "   ", " +7 999 000-00-00 "] {
+            assert_finish_load_rejects("invalid user phone", |value| {
+                value["users"][0]["phone"] = json!(phone);
+            });
+        }
+
+        assert_finish_load_rejects("too long user phone", |value| {
+            value["users"][0]["phone"] = json!("1".repeat(33));
+        });
+    }
+
+    #[test]
+    fn finish_load_rejects_invalid_student_fields_from_json() {
+        assert_finish_load_rejects("empty student group", |value| {
+            value["students"][0]["group"] = json!("  ");
+        });
+
+        assert_finish_load_rejects("empty task title", |value| {
+            value["students"][0]["task"]["title"] = json!(" ");
+        });
+
+        assert_finish_load_rejects("invalid task url scheme", |value| {
+            value["students"][0]["task"]["redmine_url"] =
+                json!("ftp://redmine.example.com/issues/1");
+        });
+
+        assert_finish_load_rejects("invalid repository scheme", |value| {
+            value["students"][0]["repositories"] = json!(["ftp://github.com/example/project"]);
+        });
+
+        assert_finish_load_rejects("too many repositories", |value| {
+            let repositories: Vec<String> = (0..=20)
+                .map(|index| format!("https://example.com/{index}"))
+                .collect();
+            value["students"][0]["repositories"] = json!(repositories);
+        });
+
+        assert_finish_load_rejects("duplicate repositories", |value| {
+            value["students"][0]["repositories"] = json!([
+                "https://github.com/example/project",
+                "https://github.com/example/project"
+            ]);
+        });
+
+        assert_finish_load_rejects("too long repository url", |value| {
+            let prefix = "https://example.com/";
+            let repository = format!("{prefix}{}", "a".repeat(2049 - prefix.len()));
+            value["students"][0]["repositories"] = json!([repository]);
+        });
+    }
+
+    #[test]
+    fn finish_load_rejects_invalid_computer_fields_from_json() {
+        assert_finish_load_rejects("empty computer name", |value| {
+            value["computers"][0]["name"] = json!("   ");
+        });
+
+        assert_finish_load_rejects("empty computer room", |value| {
+            value["computers"][0]["room"] = json!(" ");
+        });
+
+        assert_finish_load_rejects("zero computer capacity", |value| {
+            value["computers"][0]["max_student"] = json!(0);
+        });
+
+        assert_finish_load_rejects("too many seated students", |value| {
+            let mut second = value["students"][0].clone();
+            second["id"] = json!(11);
+            value["students"].as_array_mut().unwrap().push(second);
+            value["computers"][0]["max_student"] = json!(1);
+            value["computers"][0]["current_students"] = json!([10, 11]);
+        });
+
+        assert_finish_load_rejects("too long computer description", |value| {
+            value["computers"][0]["description"] = json!("x".repeat(MAX_TEXT_LEN + 1));
+        });
+
+        assert_finish_load_rejects("too long computer inventory code", |value| {
+            value["computers"][0]["inventory_code"] = json!("x".repeat(MAX_TEXT_LEN + 1));
+        });
+
+        for mac in ["AA:BB:CC:DD:EE", "aa:bb:cc:dd:ee:ff", "AA-BB-CC-DD-EE-FF"] {
+            assert_finish_load_rejects("invalid or non-normalized mac", |value| {
+                value["computers"][0]["mac"] = json!(mac);
+            });
+        }
+
+        for ip in ["999.168.1.10", "2001:0DB8::1", " 192.168.1.10 "] {
+            assert_finish_load_rejects("invalid or non-canonical ip", |value| {
+                value["computers"][0]["ip"] = json!(ip);
+            });
+        }
+    }
+
+    #[test]
+    fn finish_load_rejects_invalid_note_fields_from_json() {
+        assert_finish_load_rejects("empty note message", |value| {
+            value["notes"][0]["message"] = json!("");
+        });
+
+        assert_finish_load_rejects("whitespace note message", |value| {
+            value["notes"][0]["message"] = json!(" \n\t ");
+        });
+
+        assert_finish_load_rejects("too long note message", |value| {
+            value["notes"][0]["message"] = json!("x".repeat(MAX_MESSAGE_LEN + 1));
+        });
+
+        assert_finish_load_rejects("duplicate note ids", |value| {
+            let mut duplicate = value["notes"][0].clone();
+            duplicate["message"] = json!("Дубль");
+            value["notes"].as_array_mut().unwrap().push(duplicate);
+        });
+
+        assert_finish_load_rejects("decreasing note ids", |value| {
+            let mut earlier = value["notes"][0].clone();
+            earlier["id"] = json!(0);
+            value["notes"].as_array_mut().unwrap().push(earlier);
+        });
+
+        assert_finish_load_rejects("missing note author", |value| {
+            value["notes"][0]["sent_by"] = json!(99);
+        });
+
+        assert_finish_load_rejects("missing note recipient", |value| {
+            value["notes"][0]["sent_to"] = json!(99);
+        });
+
+        assert_finish_load_rejects("note edited before creation", |value| {
+            value["notes"][0]["edited_at"] = json!("2026-11-24T09:00:00Z");
+        });
+    }
+
+    #[test]
+    fn finish_load_rejects_invalid_current_user_from_json() {
+        assert_finish_load_rejects("missing current user", |value| {
+            value["current_user"] = json!(99);
+        });
+
+        assert_finish_load_rejects("archived current user", |value| {
+            value["current_user"] = json!(1);
+            value["users"][0]["is_archived"] = json!(true);
+        });
+
+        assert_finish_load_rejects("student as current user", |value| {
+            value["current_user"] = json!(1);
+            value["users"][0]["role"] = json!("Student");
+        });
+    }
+
+    #[test]
+    fn finish_load_rejects_invalid_assignment_state_from_json() {
+        assert_finish_load_rejects("seated archived student", |value| {
+            value["students"][0]["is_archived"] = json!(true);
+        });
+
+        assert_finish_load_rejects("occupied archived computer", |value| {
+            value["computers"][0]["is_archived"] = json!(true);
+        });
+
+        for availability in ["Offline", "Maintenance"] {
+            assert_finish_load_rejects("occupied unavailable computer", |value| {
+                value["computers"][0]["availability"] = json!(availability);
+            });
+        }
+
+        assert_finish_load_rejects("student seated on two computers", |value| {
+            let mut second = value["computers"][0].clone();
+            second["id"] = json!(6);
+            second["name"] = json!("PC-06");
+            value["computers"].as_array_mut().unwrap().push(second);
+        });
+
+        assert_finish_load_rejects("student seated twice on one computer", |value| {
+            value["computers"][0]["current_students"] = json!([10, 10]);
+        });
+
+        assert_finish_load_rejects("seated student has wrong status", |value| {
+            value["students"][0]["presence_status"] = json!("Absent");
+        });
+
+        assert_finish_load_rejects("computer references missing student", |value| {
+            value["computers"][0]["current_students"] = json!([99]);
+            value["students"][0]["presence_status"] = json!("Absent");
+        });
+
+        assert_finish_load_rejects("student at computer without seat", |value| {
+            value["computers"][0]["current_students"] = json!([]);
+        });
+    }
+
+    #[test]
+    fn finish_load_rejects_invalid_queue_state_from_json() {
+        assert_finish_load_rejects("queued archived student", |value| {
+            value["computers"][0]["current_students"] = json!([]);
+            value["students"][0]["presence_status"] = json!("Waiting");
+            value["students"][0]["is_archived"] = json!(true);
+            value["queue"] = json!([10]);
+        });
+
+        assert_finish_load_rejects("queued missing student", |value| {
+            value["computers"][0]["current_students"] = json!([]);
+            value["students"][0]["presence_status"] = json!("Absent");
+            value["queue"] = json!([99]);
+        });
+
+        assert_finish_load_rejects("queued student not Waiting", |value| {
+            value["computers"][0]["current_students"] = json!([]);
+            value["students"][0]["presence_status"] = json!("Absent");
+            value["queue"] = json!([10]);
+        });
+
+        assert_finish_load_rejects("Waiting student not queued", |value| {
+            value["computers"][0]["current_students"] = json!([]);
+            value["students"][0]["presence_status"] = json!("Waiting");
+            value["queue"] = json!([]);
+        });
+
+        assert_finish_load_rejects("duplicate queued student", |value| {
+            value["computers"][0]["current_students"] = json!([]);
+            value["students"][0]["presence_status"] = json!("Waiting");
+            value["queue"] = json!([10, 10]);
+        });
+    }
+
+    #[test]
+    fn finish_load_accepts_valid_serialized_data() {
+        assert_finish_load_accepts("valid sample data", |_| {});
+
+        assert_finish_load_accepts("valid optional fields", |value| {
+            value["current_user"] = json!(1);
+            value["users"][0]["phone"] = json!("+7 (999) 000-00-00");
+            value["students"][0]["repositories"] = json!([
+                "http://example.com/a",
+                "https://example.com/b",
+                "ssh://git@example.com/c.git",
+                "git://example.com/d.git"
+            ]);
+            value["computers"][0]["description"] = json!(format!(" {} ", "x".repeat(MAX_TEXT_LEN)));
+            value["computers"][0]["inventory_code"] = json!("y".repeat(MAX_TEXT_LEN));
+            value["computers"][0]["mac"] = json!("AA:BB:CC:DD:EE:FF");
+            value["computers"][0]["ip"] = json!("2001:db8::1");
+            let created_at = value["notes"][0]["created_at"].clone();
+            value["notes"][0]["edited_at"] = created_at;
+        });
+    }
+
+    #[test]
+    fn finish_load_accepts_field_boundaries_from_json() {
+        assert_finish_load_accepts("maximum field sizes", |value| {
+            let email = format!("{}@a.b", "x".repeat(250));
+            assert_eq!(email.chars().count(), 254);
+            value["users"][0]["email"] = json!(email);
+            value["users"][0]["phone"] = json!("1".repeat(32));
+
+            let prefix = "https://example.com/";
+            let long_repository = format!("{prefix}{}", "a".repeat(2048 - prefix.len()));
+            assert_eq!(long_repository.chars().count(), 2048);
+
+            let mut repositories: Vec<String> = (0..19)
+                .map(|index| format!("https://example.com/{index}"))
+                .collect();
+            repositories.push(long_repository);
+            assert_eq!(repositories.len(), 20);
+            value["students"][0]["repositories"] = json!(repositories);
+
+            value["computers"][0]["description"] = json!("x".repeat(MAX_TEXT_LEN));
+            value["computers"][0]["inventory_code"] = json!("y".repeat(MAX_TEXT_LEN));
+            value["computers"][0]["mac"] = json!("00:11:22:33:44:55");
+            value["computers"][0]["ip"] = json!("192.168.1.10");
+
+            value["notes"][0]["message"] = json!("m".repeat(MAX_MESSAGE_LEN));
+            let created_at = value["notes"][0]["created_at"].clone();
+            value["notes"][0]["edited_at"] = created_at;
+        });
+    }
+
+    #[test]
+    fn finish_load_accepts_legacy_defaults_and_rejects_newer_schema() {
+        let legacy: AppData = serde_json::from_str("{\"users\": []}").unwrap();
+        let legacy = legacy.finish_load().unwrap();
+
+        assert_eq!(legacy.schema_version, 1);
+        assert_eq!(legacy.roster.next_user_id, 0);
+
+        assert_finish_load_rejects("newer schema version", |value| {
+            value["schema_version"] = json!(2);
+        });
+    }
+
+    #[test]
+    fn finish_load_accepts_archived_and_unarchived_entities() {
+        let mut data = sample_data();
+
+        data.unassign(StudentId::new(10), now()).unwrap();
+        data.dequeue(StudentId::new(10)).unwrap();
+        data.archive_student(StudentId::new(10)).unwrap();
+        data.archive_computer(ComputerId::new(5)).unwrap();
+
+        let json = serde_json::to_string(&data).unwrap();
+        let loaded: AppData = serde_json::from_str(&json).unwrap();
+        let loaded = loaded.finish_load().unwrap();
+
+        assert!(loaded.roster.students[0].is_archived());
+        assert!(loaded.lab.computers[0].is_archived());
+
+        data.set_computer_availability(ComputerId::new(5), ComputerAvailability::Offline, later())
+            .unwrap();
+
+        let json = serde_json::to_string(&data).unwrap();
+        let loaded: AppData = serde_json::from_str::<AppData>(&json)
+            .unwrap()
+            .finish_load()
+            .unwrap();
+
+        assert_eq!(
+            loaded.lab.computers[0].availability(),
+            ComputerAvailability::Offline
         );
     }
 }

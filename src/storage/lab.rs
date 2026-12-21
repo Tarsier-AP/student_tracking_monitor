@@ -2,14 +2,13 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::i18n::{tr, trf};
+use crate::i18n::tr;
 use crate::logic::layout;
 use crate::models::{
     Computer, ComputerAvailability, ComputerDetails, ComputerId, ComputerPosition, RoomLayout,
     StudentId,
 };
 
-/// Компьютеры и их раскладка вместе со счётчиком id.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Lab {
@@ -49,19 +48,7 @@ impl Lab {
         }
 
         for computer in &self.computers {
-            if computer.max_student() == 0 {
-                #[rustfmt::skip]
-                return Err(trf("У компьютера {0} нулевая вместимость", &[
-                    &computer.id.0.to_string(),
-                ]));
-            }
-
-            if computer.students().len() > computer.max_student() {
-                #[rustfmt::skip]
-                return Err(trf("У компьютера {0} мест меньше, чем студентов", &[
-                    &computer.id.0.to_string(),
-                ]));
-            }
+            computer.validate()?;
         }
 
         let mut placed = HashSet::new();

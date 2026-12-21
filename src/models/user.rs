@@ -23,9 +23,7 @@ pub struct User {
 
 impl User {
     pub fn new(id: UserId, full_name: String, role: Role) -> Result<Self, String> {
-        if full_name.trim().is_empty() {
-            return Err(tr("ФИО отсутствует. Попробуйте ещё раз").to_owned());
-        }
+        validate_full_name(&full_name)?;
 
         Ok(Self {
             id,
@@ -37,6 +35,20 @@ impl User {
         })
     }
 
+    pub fn validate(&self) -> Result<(), String> {
+        validate_full_name(&self.full_name)?;
+
+        if let Some(email) = &self.email {
+            validate_email(email)?;
+        }
+
+        if let Some(phone) = &self.phone {
+            validate_phone(phone)?;
+        }
+
+        Ok(())
+    }
+
     pub fn set_email(&mut self, email: String) -> Result<(), String> {
         let email = email.trim();
 
@@ -45,18 +57,7 @@ impl User {
             return Ok(());
         }
 
-        if email.chars().count() > 254 {
-            return Err(tr("Адрес электронной почты слишком длинный").into());
-        }
-
-        let mut parts = email.split('@');
-        let local = parts.next().unwrap_or_default();
-        let domain = parts.next().unwrap_or_default();
-
-        if local.is_empty() || domain.is_empty() || parts.next().is_some() {
-            return Err(tr("Неверный адрес электронной почты").into());
-        }
-
+        validate_email(email)?;
         self.email = Some(email.to_owned());
         Ok(())
     }
@@ -69,30 +70,62 @@ impl User {
             return Ok(());
         }
 
-        if phone.chars().count() > 32 {
-            return Err(tr("Номер телефона слишком длинный").into());
-        }
-
-        if !phone
-            .chars()
-            .all(|c| c.is_ascii_digit() || matches!(c, ' ' | '+' | '-' | '(' | ')'))
-        {
-            return Err(tr("Неверный номер телефона").into());
-        }
-
+        validate_phone(phone)?;
         self.phone = Some(phone.to_owned());
         Ok(())
     }
 
     pub fn set_full_name(&mut self, full_name: String) -> Result<(), String> {
-        if full_name.trim().is_empty() {
-            return Err(tr("ФИО отсутствует. Попробуйте ещё раз").to_owned());
-        }
-
+        validate_full_name(&full_name)?;
         self.full_name = full_name;
 
         Ok(())
     }
+}
+
+fn validate_full_name(full_name: &str) -> Result<(), String> {
+    if full_name.trim().is_empty() {
+        return Err(tr("ФИО отсутствует. Попробуйте ещё раз").to_owned());
+    }
+
+    Ok(())
+}
+
+fn validate_email(email: &str) -> Result<(), String> {
+    if email.chars().count() > 254 {
+        return Err(tr("Адрес электронной почты слишком длинный").into());
+    }
+
+    if email.is_empty() || email.chars().any(char::is_whitespace) {
+        return Err(tr("Неверный адрес электронной почты").into());
+    }
+
+    let mut parts = email.split('@');
+    let local = parts.next().unwrap_or_default();
+    let domain = parts.next().unwrap_or_default();
+
+    if local.is_empty() || domain.is_empty() || parts.next().is_some() {
+        return Err(tr("Неверный адрес электронной почты").into());
+    }
+
+    Ok(())
+}
+
+fn validate_phone(phone: &str) -> Result<(), String> {
+    if phone.chars().count() > 32 {
+        return Err(tr("Номер телефона слишком длинный").into());
+    }
+
+    if phone.is_empty()
+        || phone.trim() != phone
+        || !phone
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, ' ' | '+' | '-' | '(' | ')'))
+    {
+        return Err(tr("Неверный номер телефона").into());
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@ use super::{MAX_TEXT_LEN, PresenceStatus, Student, StudentId};
 
 use serde::{Deserialize, Serialize};
 
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 
 id_type!(ComputerId);
 
@@ -55,13 +55,8 @@ impl Computer {
         room: String,
         max_student: usize,
     ) -> Result<Self, String> {
-        if name.trim().is_empty() {
-            return Err(tr("Название компьютера не может быть пустым").to_owned());
-        }
-
-        if room.trim().is_empty() {
-            return Err(tr("Аудитория не может быть пустой").to_owned());
-        }
+        validate_name(&name)?;
+        validate_room(&room)?;
 
         if max_student == 0 {
             return Err(tr("Вместимость должна быть больше нуля").to_owned());
@@ -82,29 +77,81 @@ impl Computer {
         })
     }
 
-    pub fn set_name(&mut self, name: String) -> Result<(), String> {
-        if name.trim().is_empty() {
-            return Err(tr("Название компьютера не может быть пустым").to_owned());
+    pub fn validate(&self) -> Result<(), String> {
+        validate_name(&self.name)?;
+        validate_room(&self.room)?;
+
+        if self.max_student == 0 {
+            #[rustfmt::skip]
+            return Err(trf("У компьютера {0} нулевая вместимость", &[
+                &self.id.0.to_string(),
+            ]));
         }
 
+        if self.current_students.len() > self.max_student {
+            #[rustfmt::skip]
+            return Err(trf("У компьютера {0} мест меньше, чем студентов", &[
+                &self.id.0.to_string(),
+            ]));
+        }
+
+        if !self.current_students.is_empty() {
+            if self.is_archived {
+                #[rustfmt::skip]
+                return Err(trf("Компьютер {0} в архиве, но за ним есть студенты", &[
+                    &self.id.0.to_string(),
+                ]));
+            }
+
+            if self.availability != ComputerAvailability::Online {
+                #[rustfmt::skip]
+                return Err(trf("Компьютер {0} не в сети, но за ним есть студенты", &[
+                    &self.id.0.to_string(),
+                ]));
+            }
+        }
+
+        if let Some(description) = &self.description {
+            validate_description(description)?;
+        }
+
+        if let Some(inventory_code) = &self.inventory_code {
+            validate_inventory_code(inventory_code)?;
+        }
+
+        if let Some(mac) = &self.mac {
+            let normalized = normalize_mac(mac)?;
+
+            if normalized.as_str() != mac.as_str() {
+                return Err(tr("Неверный MAC-адрес").into());
+            }
+        }
+
+        if let Some(ip) = &self.ip {
+            let normalized = normalize_ip(ip)?;
+
+            if normalized.as_str() != ip.as_str() {
+                return Err(tr("Неверный IP-адрес").into());
+            }
+        }
+
+        Ok(())
+    }
+
+    pub fn set_name(&mut self, name: String) -> Result<(), String> {
+        validate_name(&name)?;
         self.name = name;
         Ok(())
     }
 
     pub fn set_room(&mut self, room: String) -> Result<(), String> {
-        if room.trim().is_empty() {
-            return Err(tr("Аудитория не может быть пустой").to_owned());
-        }
-
+        validate_room(&room)?;
         self.room = room;
         Ok(())
     }
 
     pub fn set_description(&mut self, description: String) -> Result<(), String> {
-        if description.trim().chars().count() > MAX_TEXT_LEN {
-            return Err(tr("Описание слишком длинное").into());
-        }
-
+        validate_description(&description)?;
         self.description = Some(description);
         Ok(())
     }
@@ -114,10 +161,7 @@ impl Computer {
     }
 
     pub fn set_inventory_code(&mut self, code: String) -> Result<(), String> {
-        if code.trim().chars().count() > MAX_TEXT_LEN {
-            return Err(tr("Инвентарный код слишком длинный").into());
-        }
-
+        validate_inventory_code(&code)?;
         self.inventory_code = Some(code);
         Ok(())
     }
@@ -136,12 +180,7 @@ impl Computer {
     }
 
     pub fn set_ip(&mut self, ip: String) -> Result<(), String> {
-        let ip: IpAddr = ip
-            .trim()
-            .parse()
-            .map_err(|_| tr("Неверный IP-адрес").to_string())?;
-
-        self.ip = Some(ip.to_string());
+        self.ip = Some(normalize_ip(&ip)?);
         Ok(())
     }
 
@@ -322,6 +361,47 @@ impl Computer {
 
         Ok(self.set_availability(next))
     }
+}
+
+fn validate_name(name: &str) -> Result<(), String> {
+    if name.trim().is_empty() {
+        return Err(tr("Название компьютера не может быть пустым").to_owned());
+    }
+
+    Ok(())
+}
+
+fn validate_room(room: &str) -> Result<(), String> {
+    if room.trim().is_empty() {
+        return Err(tr("Аудитория не может быть пустой").to_owned());
+    }
+
+    Ok(())
+}
+
+fn validate_description(description: &str) -> Result<(), String> {
+    if description.trim().chars().count() > MAX_TEXT_LEN {
+        return Err(tr("Описание слишком длинное").into());
+    }
+
+    Ok(())
+}
+
+fn validate_inventory_code(code: &str) -> Result<(), String> {
+    if code.trim().chars().count() > MAX_TEXT_LEN {
+        return Err(tr("Инвентарный код слишком длинный").into());
+    }
+
+    Ok(())
+}
+
+fn normalize_ip(ip: &str) -> Result<String, String> {
+    let ip: IpAddr = ip
+        .trim()
+        .parse()
+        .map_err(|_| tr("Неверный IP-адрес").to_string())?;
+
+    Ok(ip.to_string())
 }
 
 fn normalize_mac(mac: &str) -> Result<String, String> {

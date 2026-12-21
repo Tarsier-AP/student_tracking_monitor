@@ -27,15 +27,7 @@ impl Note {
         message: String,
         created_at: Timestamp,
     ) -> Result<Self, DomainError> {
-        if message.trim().is_empty() {
-            return Err(DomainError::EmptyNoteMessage);
-        }
-
-        if message.chars().count() > MAX_MESSAGE_LEN {
-            return Err(DomainError::NoteMessageTooLong {
-                max: MAX_MESSAGE_LEN,
-            });
-        }
+        validate_message(&message)?;
 
         Ok(Self {
             id,
@@ -47,20 +39,41 @@ impl Note {
         })
     }
 
-    pub fn edit(&mut self, message: String, edited_at: Timestamp) -> Result<(), DomainError> {
-        if message.trim().is_empty() {
-            return Err(DomainError::EmptyNoteMessage);
-        }
+    pub fn validate(&self) -> Result<(), String> {
+        validate_message(&self.message).map_err(message_error)?;
+        Ok(())
+    }
 
-        if message.chars().count() > MAX_MESSAGE_LEN {
-            return Err(DomainError::NoteMessageTooLong {
-                max: MAX_MESSAGE_LEN,
-            });
-        }
+    pub fn edit(&mut self, message: String, edited_at: Timestamp) -> Result<(), DomainError> {
+        validate_message(&message)?;
 
         self.message = message;
         self.edited_at = Some(edited_at);
         Ok(())
+    }
+}
+
+fn validate_message(message: &str) -> Result<(), DomainError> {
+    if message.trim().is_empty() {
+        return Err(DomainError::EmptyNoteMessage);
+    }
+
+    if message.chars().count() > MAX_MESSAGE_LEN {
+        return Err(DomainError::NoteMessageTooLong {
+            max: MAX_MESSAGE_LEN,
+        });
+    }
+
+    Ok(())
+}
+
+pub(crate) fn message_error(error: DomainError) -> String {
+    match error {
+        DomainError::EmptyNoteMessage => tr("Заметка не может быть пустой").to_owned(),
+        DomainError::NoteMessageTooLong { max } => {
+            trf("Сообщение длиннее {0} символов", &[&max.to_string()])
+        }
+        DomainError::NoteNotFound => tr("Заметка не найдена").to_owned(),
     }
 }
 
@@ -164,6 +177,8 @@ impl NoteBook {
                     &note.id.0.to_string(),
                 ]));
             }
+
+            note.validate()?;
         }
 
         Ok(())

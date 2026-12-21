@@ -117,6 +117,10 @@ impl Roster {
             }
         }
 
+        for user in &self.users {
+            user.validate()?;
+        }
+
         for student in &self.students {
             if !user_ids.contains(&student.user_id) {
                 #[rustfmt::skip]
@@ -125,16 +129,7 @@ impl Roster {
                 ]));
             }
 
-            if student
-                .task()
-                .as_ref()
-                .is_some_and(|task| task.title.trim().is_empty())
-            {
-                #[rustfmt::skip]
-                return Err(trf("У студента {0} пустое задание", &[
-                    &student.id.0.to_string(),
-                ]));
-            }
+            student.validate()?;
         }
 
         Ok(())

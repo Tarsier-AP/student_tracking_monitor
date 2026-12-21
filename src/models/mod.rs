@@ -33,5 +33,3 @@ pub use room_layout::{ComputerPosition, MAX_GRID_DIMENSION, RoomLayout};
 pub use student::{PresenceStatus, Student, StudentDetails, StudentId};
 
 pub use user::{Role, User, UserId};
-
-pub use error::DomainError;
