@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 use jiff::Timestamp;
 
 use crate::logic::assignment;
-use crate::models::note::{MessageId, message_error};
+use crate::models::error::DomainError;
+use crate::models::note::MessageId;
 use crate::models::{
     Computer, ComputerAvailability, ComputerDetails, ComputerId, Note, NoteBook, PresenceStatus,
     Role, Student, StudentDetails, StudentId, UserId, WaitingQueue,
@@ -529,7 +530,7 @@ impl AppData {
 
         self.notebook
             .add(sent_by, sent_to, message, created_at)
-            .map_err(message_error)
+            .map_err(DomainError::message)
     }
 
     pub fn edit_note(
@@ -549,7 +550,7 @@ impl AppData {
 
         self.notebook
             .edit(id, message, edited_at)
-            .map_err(message_error)
+            .map_err(DomainError::message)
     }
 
     pub fn can_edit_note(&self, note: &Note) -> bool {
@@ -929,10 +930,10 @@ mod tests {
     fn ids_are_unique_and_increasing() {
         let mut data = AppData::default();
 
-        assert_eq!(data.roster.new_student_id(), StudentId(1));
-        assert_eq!(data.roster.new_student_id(), StudentId(2));
-        assert_eq!(data.roster.new_user_id(), UserId(1));
-        assert_eq!(data.lab.new_computer_id(), ComputerId(1));
+        assert_eq!(data.roster.new_student_id().unwrap(), StudentId(1));
+        assert_eq!(data.roster.new_student_id().unwrap(), StudentId(2));
+        assert_eq!(data.roster.new_user_id().unwrap(), UserId(1));
+        assert_eq!(data.lab.new_computer_id().unwrap(), ComputerId(1));
     }
 
     #[test]
@@ -1381,9 +1382,9 @@ mod tests {
     fn new_ids_skip_existing_max() {
         let mut data = sample_data();
 
-        assert_eq!(data.roster.new_user_id(), UserId(2));
-        assert_eq!(data.roster.new_student_id(), StudentId(11));
-        assert_eq!(data.lab.new_computer_id(), ComputerId(6));
+        assert_eq!(data.roster.new_user_id().unwrap(), UserId(2));
+        assert_eq!(data.roster.new_student_id().unwrap(), StudentId(11));
+        assert_eq!(data.lab.new_computer_id().unwrap(), ComputerId(6));
     }
 
     #[test]
@@ -1656,6 +1657,65 @@ mod tests {
                 .is_err()
         );
         assert_eq!(data.lab.next_computer_id, 0);
+    }
+
+    #[test]
+    fn exhausted_id_allocators_fail_without_mutation() {
+        let mut data = AppData::default();
+        data.roster.next_user_id = u64::MAX;
+        data.roster.next_student_id = u64::MAX;
+        data.lab.next_computer_id = u64::MAX;
+
+        let user_error = data
+            .add_user(String::from("Иван Иванов"), Role::Mentor)
+            .unwrap_err();
+        let student_error = data
+            .add_student(String::from("Пётр Петров"), String::from("ИС-21"))
+            .unwrap_err();
+        let computer_error = data
+            .add_computer(String::from("PC-01"), String::from("101"), 2)
+            .unwrap_err();
+        let expected = crate::i18n::tr("Свободные идентификаторы закончились");
+
+        assert_eq!(user_error, expected);
+        assert_eq!(student_error, expected);
+        assert_eq!(computer_error, expected);
+        assert_eq!(data.roster.next_user_id, u64::MAX);
+        assert_eq!(data.roster.next_student_id, u64::MAX);
+        assert_eq!(data.lab.next_computer_id, u64::MAX);
+        assert!(data.roster.users.is_empty());
+        assert!(data.roster.students.is_empty());
+        assert!(data.lab.computers.is_empty());
+        assert!(data.lab.room_layout.positions.is_empty());
+    }
+
+    #[test]
+    fn add_note_fails_when_note_ids_exhausted_without_mutation() {
+        let mut data = sample_data();
+        data.set_current_user(UserId::new(1)).unwrap();
+        data.notebook.push(
+            Note::new(
+                MessageId::new(u64::MAX),
+                UserId::new(1),
+                UserId::new(1),
+                String::from("Последняя"),
+                later(),
+            )
+            .unwrap(),
+        );
+        data.notebook.normalize_counter();
+        let count = data.notebook.len();
+
+        let error = data
+            .add_note(UserId::new(1), String::from("Текст"), later())
+            .unwrap_err();
+
+        assert_eq!(
+            error,
+            crate::i18n::tr("Свободные идентификаторы закончились")
+        );
+        assert_eq!(data.notebook.next_id(), u64::MAX);
+        assert_eq!(data.notebook.len(), count);
     }
 
     #[test]

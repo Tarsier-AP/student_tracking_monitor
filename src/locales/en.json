@@ -172,6 +172,7 @@
   "Заметка обновлена": "Note updated",
   "Заметка не найдена": "Note not found",
   "Заметка не может быть пустой": "The note cannot be empty",
+  "Свободные идентификаторы закончились": "No identifiers left",
   "Масштаб": "Scale",
   "Нужен ментор или администратор как автор заметок": "A mentor or administrator is required as the note author",
   "Студент не может быть автором заметки": "A student cannot author a note",

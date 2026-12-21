@@ -40,7 +40,7 @@ impl Note {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        validate_message(&self.message).map_err(message_error)?;
+        validate_message(&self.message).map_err(DomainError::message)?;
         Ok(())
     }
 
@@ -65,16 +65,6 @@ fn validate_message(message: &str) -> Result<(), DomainError> {
     }
 
     Ok(())
-}
-
-pub(crate) fn message_error(error: DomainError) -> String {
-    match error {
-        DomainError::EmptyNoteMessage => tr("Заметка не может быть пустой").to_owned(),
-        DomainError::NoteMessageTooLong { max } => {
-            trf("Сообщение длиннее {0} символов", &[&max.to_string()])
-        }
-        DomainError::NoteNotFound => tr("Заметка не найдена").to_owned(),
-    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -111,14 +101,15 @@ impl NoteBook {
         message: String,
         created_at: Timestamp,
     ) -> Result<MessageId, DomainError> {
-        let id = MessageId(
-            self.next_note_id
-                .max(self.notes.last().map_or(0, |note| note.id.0))
-                + 1,
-        );
+        let next_id = self
+            .next_note_id
+            .max(self.notes.last().map_or(0, |note| note.id.0))
+            .checked_add(1)
+            .ok_or(DomainError::IdExhausted)?;
+        let id = MessageId(next_id);
         let note = Note::new(id, sent_by, sent_to, message, created_at)?;
 
-        self.next_note_id = id.0;
+        self.next_note_id = next_id;
         self.notes.push(note);
 
         Ok(id)
@@ -488,5 +479,97 @@ mod tests {
 
         assert!(json.is_array());
         assert_eq!(json[0]["message"], "Привет");
+    }
+
+    #[test]
+    fn note_book_add_uses_counter_when_it_is_ahead() {
+        let mut book = NoteBook {
+            next_note_id: 5,
+            ..NoteBook::default()
+        };
+
+        let id = book
+            .add(
+                UserId::new(2),
+                UserId::new(3),
+                String::from("Первая"),
+                created_at(),
+            )
+            .unwrap();
+
+        assert_eq!(id, MessageId::new(6));
+        assert_eq!(book.next_note_id, 6);
+    }
+
+    #[test]
+    fn note_book_add_uses_last_note_when_it_is_ahead() {
+        let mut book = NoteBook::default();
+        book.push(
+            Note::new(
+                MessageId::new(10),
+                UserId::new(2),
+                UserId::new(3),
+                String::from("Десятая"),
+                created_at(),
+            )
+            .unwrap(),
+        );
+
+        let id = book
+            .add(
+                UserId::new(2),
+                UserId::new(3),
+                String::from("Одиннадцатая"),
+                created_at(),
+            )
+            .unwrap();
+
+        assert_eq!(id, MessageId::new(11));
+        assert_eq!(book.next_note_id, 11);
+    }
+
+    #[test]
+    fn note_book_add_fails_at_u64_max_without_mutation() {
+        let mut book = NoteBook {
+            next_note_id: u64::MAX,
+            ..NoteBook::default()
+        };
+
+        let result = book.add(
+            UserId::new(2),
+            UserId::new(3),
+            String::from("Текст"),
+            created_at(),
+        );
+
+        assert_eq!(result, Err(DomainError::IdExhausted));
+        assert_eq!(book.next_note_id, u64::MAX);
+        assert!(book.notes.is_empty());
+    }
+
+    #[test]
+    fn note_book_add_fails_when_last_note_id_is_u64_max() {
+        let mut book = NoteBook::default();
+        book.push(
+            Note::new(
+                MessageId::new(u64::MAX),
+                UserId::new(2),
+                UserId::new(3),
+                String::from("Последняя"),
+                created_at(),
+            )
+            .unwrap(),
+        );
+
+        let result = book.add(
+            UserId::new(2),
+            UserId::new(3),
+            String::from("Текст"),
+            created_at(),
+        );
+
+        assert_eq!(result, Err(DomainError::IdExhausted));
+        assert_eq!(book.next_note_id, 0);
+        assert_eq!(book.notes.len(), 1);
     }
 }
