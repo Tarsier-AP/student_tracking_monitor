@@ -3,7 +3,7 @@ use eframe::egui::{self, RichText};
 use super::ClassroomManager;
 use super::widgets::{self, ButtonKind};
 use crate::i18n::{self, Lang, tr};
-use crate::settings::{LanguageSetting, Settings, ThemeSetting};
+use crate::settings::{LanguageSetting, Settings, SettingsSaveError, ThemeSetting};
 
 const SCALES: [f32; 7] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75];
 
@@ -37,14 +37,43 @@ fn chip(ui: &mut egui::Ui, selected: bool, label: &str) -> bool {
 }
 
 impl ClassroomManager {
-    fn persist_settings(&mut self, ctx: &egui::Context) {
-        // Keyboard zoom (Ctrl +/-) changes egui's zoom factor without saving.
-        // Only choices made in this dialog persist `ui_scale` to settings.json.
-        if let Err(error) = self.settings.save(&self.data_dir) {
-            self.notifier.set(error, true);
+    fn handle_settings_result(
+        &mut self,
+        result: Result<(), SettingsSaveError>,
+        ctx: &egui::Context,
+    ) {
+        match result {
+            Ok(()) => {
+                self.settings_warning = None;
+                self.settings_save_error = None;
+                self.notifier
+                    .set(tr("Изменения сохранены").to_owned(), false);
+            }
+            Err(SettingsSaveError::Blocked(warning)) => {
+                let error = warning.message();
+                self.settings_warning = Some(warning);
+                self.settings_save_error = Some(error.clone());
+                self.notifier.set(error, true);
+            }
+            Err(SettingsSaveError::Write(error)) => {
+                self.settings_save_error = Some(error.clone());
+                self.notifier.set(error, true);
+            }
         }
 
         ctx.request_repaint();
+    }
+
+    pub(super) fn persist_settings(&mut self, ctx: &egui::Context) {
+        // Keyboard zoom (Ctrl +/-) changes egui's zoom factor without saving.
+        // Only choices made in this dialog persist `ui_scale` to settings.json.
+        let result = self.settings.save(&self.data_dir);
+        self.handle_settings_result(result, ctx);
+    }
+
+    pub(super) fn recover_settings(&mut self, ctx: &egui::Context) {
+        let result = self.settings.replace_corrupt(&self.data_dir);
+        self.handle_settings_result(result, ctx);
     }
 
     pub(super) fn settings_modal(&mut self, ctx: &egui::Context) {
@@ -53,13 +82,50 @@ impl ClassroomManager {
         };
 
         let data_dir = self.data_dir.display().to_string();
+        let warning = self
+            .settings_warning
+            .as_ref()
+            .map(|warning| warning.message());
+        let save_error = self.settings_save_error.clone();
         let mut changed = false;
         let mut reset = false;
+        let mut recover = false;
+        let mut retry = false;
         let mut copied = false;
         let mut close = false;
 
         let (_, should_close) = widgets::modal(ctx, "settings", 460.0, |ui| {
             widgets::modal_title(ui, tr("Настройки"));
+
+            if let Some(warning) = &warning {
+                ui.label(RichText::new(warning).size(12.0));
+                if let Some(error) = &save_error
+                    && warning.as_str() != error.as_str()
+                {
+                    ui.label(RichText::new(error).size(12.0));
+                }
+                ui.label(
+                    RichText::new(tr("Исходный файл будет сохранён в резервной копии.")).size(12.0),
+                );
+                if widgets::button(
+                    ui,
+                    tr("Перезаписать файл настроек"),
+                    ButtonKind::Secondary,
+                    true,
+                )
+                .clicked()
+                {
+                    recover = true;
+                }
+                ui.add_space(8.0);
+            } else if let Some(error) = &save_error {
+                ui.label(RichText::new(error).size(12.0));
+                if widgets::button(ui, tr("Повторить"), ButtonKind::Secondary, true).clicked()
+                {
+                    retry = true;
+                }
+                ui.add_space(8.0);
+            }
 
             widgets::section_title(ui, tr("Язык"));
             ui.horizontal_wrapped(|ui| {
@@ -173,6 +239,14 @@ impl ClassroomManager {
 
         if copied {
             self.notifier.set(tr("Путь скопирован").to_owned(), false);
+        }
+
+        if retry {
+            self.persist_settings(ctx);
+            changed = false;
+        } else if recover || (reset && self.settings_warning.is_some()) {
+            self.recover_settings(ctx);
+            changed = false;
         }
 
         if changed {

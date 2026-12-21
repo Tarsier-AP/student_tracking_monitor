@@ -15,7 +15,7 @@ use crate::i18n::{tr, trf};
 use crate::models::note::MessageId;
 use crate::models::student::{StudentStatus, TaskStatus};
 use crate::models::{ComputerId, Role, StudentId, UserId};
-use crate::settings::{Settings, ThemeSetting};
+use crate::settings::{LoadedSettings, Settings, SettingsLoadWarning, ThemeSetting};
 use crate::storage::session::Session;
 use settings_dialog::SettingsDialog;
 use tabs::Tab;
@@ -184,6 +184,8 @@ pub struct ClassroomManager {
     settings: Settings,
     data_dir: PathBuf,
     notifier: Notifier,
+    settings_warning: Option<SettingsLoadWarning>,
+    settings_save_error: Option<String>,
     tab: Tab,
     selection: Selection,
     filters: Filters,
@@ -193,23 +195,39 @@ pub struct ClassroomManager {
 }
 
 impl ClassroomManager {
-    pub fn new(mut session: Session, settings: Settings, data_dir: PathBuf) -> Self {
+    pub fn new(mut session: Session, loaded: LoadedSettings, data_dir: PathBuf) -> Self {
+        let LoadedSettings {
+            settings,
+            warning: settings_warning,
+        } = loaded;
         let first_computer = session
             .data()
             .lab()
             .computers()
             .first()
             .map(|computer| computer.id);
-        let notice = session.take_notice();
+        let mut notifier = Notifier::default();
+
+        if let Some(notice) = session.take_notice() {
+            notifier.message = Some(notice);
+        }
+
+        if let Some(warning) = &settings_warning {
+            let warning = warning.message();
+            let message = match notifier.message.take() {
+                Some(notice) => format!("{notice} {warning}"),
+                None => warning,
+            };
+            notifier.set(message, true);
+        }
 
         Self {
             session,
             settings,
             data_dir,
-            notifier: Notifier {
-                message: notice,
-                ..Notifier::default()
-            },
+            notifier,
+            settings_warning,
+            settings_save_error: None,
             tab: Tab::default(),
             selection: Selection {
                 selected_computer: first_computer,
@@ -606,9 +624,7 @@ impl ClassroomManager {
         if widgets::icon_button(ui, icon, label).clicked() {
             self.settings.theme = next;
             ui.ctx().set_theme(next);
-            if let Err(error) = self.settings.save(&self.data_dir) {
-                self.notifier.set(error, true);
-            }
+            self.persist_settings(ui.ctx());
         }
     }
 
@@ -641,6 +657,8 @@ impl ClassroomManager {
                     if let Some((message, is_error)) = self.notifier.current() {
                         let color = if is_error { palette.red } else { palette.green };
                         widgets::status_line(ui, color, message);
+                    } else if self.settings_save_error.is_some() {
+                        widgets::status_line(ui, palette.red, tr("Изменения не сохранены на диск"));
                     } else if let Some(error) = self.session.read_only() {
                         widgets::status_line(ui, palette.red, error);
                     } else if self.session.is_dirty() {
@@ -675,15 +693,43 @@ impl ClassroomManager {
         let palette = palette(ui.ctx());
         let read_only = self.session.read_only().map(str::to_owned);
 
-        let (color, text) = if let Some(reason) = read_only {
-            (palette.red, trf("Режим только чтения: {0}", &[&reason]))
+        enum Banner {
+            ReadOnly(String),
+            SettingsError(String),
+            SettingsWarning(String),
+            Dirty,
+        }
+
+        let banner = if let Some(warning) = &self.settings_warning {
+            let warning_message = warning.message();
+            let message = match &self.settings_save_error {
+                Some(error) if error.as_str() != warning_message.as_str() => {
+                    format!("{warning_message} {error}")
+                }
+                _ => warning_message,
+            };
+            Banner::SettingsWarning(message)
+        } else if let Some(error) = self.settings_save_error.clone() {
+            Banner::SettingsError(error)
+        } else if let Some(reason) = read_only {
+            Banner::ReadOnly(reason)
         } else if self.session.is_dirty() {
-            (
-                palette.amber,
-                tr("Изменения не сохранены на диск").to_owned(),
-            )
+            Banner::Dirty
         } else {
             return;
+        };
+
+        let (color, text) = match &banner {
+            Banner::ReadOnly(reason) => (
+                palette.red,
+                trf("Режим только чтения: {0}", &[reason.as_str()]),
+            ),
+            Banner::SettingsError(error) => (palette.red, error.clone()),
+            Banner::SettingsWarning(warning) => (palette.red, warning.clone()),
+            Banner::Dirty => (
+                palette.amber,
+                tr("Изменения не сохранены на диск").to_owned(),
+            ),
         };
 
         let response = egui::Panel::top("state_banner")
@@ -702,20 +748,52 @@ impl ClassroomManager {
                 ui.horizontal(|ui| {
                     widgets::status_line(ui, color, &text);
 
-                    if self.session.is_dirty() {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if widgets::small_button(
-                                ui,
-                                tr("Повторить"),
-                                ButtonKind::Secondary,
-                                true,
-                            )
-                            .clicked()
-                            {
-                                let result = self.session.flush();
-                                self.report(result, tr("Изменения сохранены"));
+                    match &banner {
+                        Banner::SettingsError(_) => {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if widgets::small_button(
+                                    ui,
+                                    tr("Повторить"),
+                                    ButtonKind::Secondary,
+                                    true,
+                                )
+                                .clicked()
+                                {
+                                    self.persist_settings(ui.ctx());
+                                }
+                            });
+                        }
+                        Banner::SettingsWarning(_) => {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if widgets::small_button(
+                                    ui,
+                                    tr("Настройки"),
+                                    ButtonKind::Secondary,
+                                    true,
+                                )
+                                .clicked()
+                                {
+                                    self.forms.settings = Some(SettingsDialog::new());
+                                }
+                            });
+                        }
+                        _ => {
+                            if self.session.is_dirty() {
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if widgets::small_button(
+                                        ui,
+                                        tr("Повторить"),
+                                        ButtonKind::Secondary,
+                                        true,
+                                    )
+                                    .clicked()
+                                    {
+                                        let result = self.session.flush();
+                                        self.report(result, tr("Изменения сохранены"));
+                                    }
+                                });
                             }
-                        });
+                        }
                     }
                 });
             });
@@ -834,10 +912,32 @@ mod tests {
     use super::*;
     use crate::storage::data::AppData;
     use crate::storage::store::MemoryStore;
+    use std::fs;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static TEST_COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "classroom_manager_ui_settings_{name}_{}_{}",
+            std::process::id(),
+            TEST_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
 
     fn manager(store: MemoryStore) -> ClassroomManager {
         let session = Session::open(Box::new(store));
-        ClassroomManager::new(session, Settings::default(), PathBuf::from("."))
+        ClassroomManager::new(
+            session,
+            LoadedSettings {
+                settings: Settings::default(),
+                warning: None,
+            },
+            PathBuf::from("."),
+        )
     }
 
     fn dirty_manager() -> (ClassroomManager, MemoryStore) {
@@ -984,6 +1084,132 @@ mod tests {
 
         let commands = close_request_commands(&mut manager, &ctx);
         assert!(commands.contains(&egui::ViewportCommand::CancelClose));
+    }
+
+    #[test]
+    fn failed_settings_save_is_visible_and_retryable() {
+        let root = temp_dir("save_retry");
+        let data_dir = root.join("data");
+        fs::write(&data_dir, "block").unwrap();
+        let session = Session::open(Box::new(MemoryStore::new(AppData::default())));
+        let mut manager = ClassroomManager::new(
+            session,
+            LoadedSettings {
+                settings: Settings::default(),
+                warning: None,
+            },
+            data_dir.clone(),
+        );
+        let ctx = egui::Context::default();
+
+        manager.settings.theme = ThemeSetting::Dark;
+        manager.persist_settings(&ctx);
+
+        assert!(manager.settings_save_error.is_some());
+        assert!(manager.settings_warning.is_none());
+        assert!(
+            manager
+                .notifier
+                .current()
+                .is_some_and(|(_, is_error)| is_error)
+        );
+        assert!(!data_dir.join("settings.json").exists());
+
+        fs::remove_file(&data_dir).unwrap();
+        manager.persist_settings(&ctx);
+
+        assert!(manager.settings_save_error.is_none());
+        assert!(manager.settings_warning.is_none());
+        assert!(
+            manager
+                .notifier
+                .current()
+                .is_some_and(|(_, is_error)| !is_error)
+        );
+        let loaded = Settings::load(&data_dir);
+        assert!(loaded.warning.is_none());
+        assert_eq!(loaded.settings.theme, ThemeSetting::Dark);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn corrupt_settings_are_blocked_until_explicit_recovery() {
+        let root = temp_dir("corrupt_recovery");
+        let path = root.join("settings.json");
+        fs::write(&path, "{ not json").unwrap();
+        let loaded = Settings::load(&root);
+        let session = Session::open(Box::new(MemoryStore::new(AppData::default())));
+        let mut manager = ClassroomManager::new(session, loaded, root.clone());
+        let ctx = egui::Context::default();
+
+        assert!(manager.settings_warning.is_some());
+        assert!(
+            manager
+                .notifier
+                .current()
+                .is_some_and(|(_, is_error)| is_error)
+        );
+
+        manager.settings.theme = ThemeSetting::Dark;
+        manager.persist_settings(&ctx);
+
+        assert!(manager.settings_save_error.is_some());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{ not json");
+
+        manager.recover_settings(&ctx);
+
+        assert!(manager.settings_warning.is_none());
+        assert!(manager.settings_save_error.is_none());
+        assert_eq!(
+            fs::read_to_string(root.join("settings.json.bak")).unwrap(),
+            "{ not json"
+        );
+        let reloaded = Settings::load(&root);
+        assert!(reloaded.warning.is_none());
+        assert_eq!(reloaded.settings.theme, ThemeSetting::Dark);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn corruption_found_during_save_enters_recovery() {
+        let root = temp_dir("save_time_corrupt");
+        let path = root.join("settings.json");
+        let session = Session::open(Box::new(MemoryStore::new(AppData::default())));
+        let mut manager = ClassroomManager::new(
+            session,
+            LoadedSettings {
+                settings: Settings {
+                    theme: ThemeSetting::Dark,
+                    ..Settings::default()
+                },
+                warning: None,
+            },
+            root.clone(),
+        );
+        let ctx = egui::Context::default();
+
+        fs::write(&path, "{ not json").unwrap();
+        manager.persist_settings(&ctx);
+
+        assert!(manager.settings_warning.is_some());
+        assert!(manager.settings_save_error.is_some());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{ not json");
+
+        manager.recover_settings(&ctx);
+
+        assert!(manager.settings_warning.is_none());
+        assert!(manager.settings_save_error.is_none());
+        assert_eq!(
+            fs::read_to_string(root.join("settings.json.bak")).unwrap(),
+            "{ not json"
+        );
+        let reloaded = Settings::load(&root);
+        assert!(reloaded.warning.is_none());
+        assert_eq!(reloaded.settings.theme, ThemeSetting::Dark);
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

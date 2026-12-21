@@ -28,10 +28,15 @@ fn main() -> eframe::Result {
         }
     };
 
-    let settings = settings::Settings::load(&dir);
-    let theme = settings.theme;
-    let ui_scale = settings.ui_scale;
-    i18n::set_language(settings.language.resolve(&i18n::system_locales()));
+    let loaded_settings = settings::Settings::load(&dir);
+    let theme = loaded_settings.settings.theme;
+    let ui_scale = loaded_settings.settings.ui_scale;
+    i18n::set_language(
+        loaded_settings
+            .settings
+            .language
+            .resolve(&i18n::system_locales()),
+    );
 
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
@@ -50,7 +55,11 @@ fn main() -> eframe::Result {
             ui::theme::install(&cc.egui_ctx);
             cc.egui_ctx.set_theme(theme);
             cc.egui_ctx.set_zoom_factor(ui_scale);
-            Ok(Box::new(ui::ClassroomManager::new(session, settings, dir)))
+            Ok(Box::new(ui::ClassroomManager::new(
+                session,
+                loaded_settings,
+                dir,
+            )))
         }),
     )
 }

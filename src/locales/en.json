@@ -280,5 +280,9 @@
   "Папка данных": "Data folder",
   "Путь скопирован": "Path copied",
   "Сбросить настройки": "Reset settings",
-  "Скопировать путь": "Copy path"
+  "Скопировать путь": "Copy path",
+  "Перезаписать файл настроек": "Overwrite settings file",
+  "Исходный файл будет сохранён в резервной копии.": "The original file will be saved as a backup copy.",
+  "Файл настроек {0} повреждён: {1}. Загружены значения по умолчанию; перезапись возможна только после подтверждения в настройках.": "Settings file {0} is corrupted: {1}. Defaults are in use; overwriting requires confirmation in Settings.",
+  "Не удалось прочитать файл настроек {0}: {1}. Загружены значения по умолчанию; перезапись возможна только после подтверждения в настройках.": "Failed to read settings file {0}: {1}. Defaults are in use; overwriting requires confirmation in Settings."
 }
