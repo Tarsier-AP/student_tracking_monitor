@@ -27,15 +27,7 @@ impl Note {
         message: String,
         created_at: Timestamp,
     ) -> Result<Self, DomainError> {
-        if message.trim().is_empty() {
-            return Err(DomainError::EmptyNoteMessage);
-        }
-
-        if message.chars().count() > MAX_MESSAGE_LEN {
-            return Err(DomainError::NoteMessageTooLong {
-                max: MAX_MESSAGE_LEN,
-            });
-        }
+        validate_message(&message)?;
 
         Ok(Self {
             id,
@@ -47,21 +39,32 @@ impl Note {
         })
     }
 
-    pub fn edit(&mut self, message: String, edited_at: Timestamp) -> Result<(), DomainError> {
-        if message.trim().is_empty() {
-            return Err(DomainError::EmptyNoteMessage);
-        }
+    pub fn validate(&self) -> Result<(), String> {
+        validate_message(&self.message).map_err(DomainError::message)?;
+        Ok(())
+    }
 
-        if message.chars().count() > MAX_MESSAGE_LEN {
-            return Err(DomainError::NoteMessageTooLong {
-                max: MAX_MESSAGE_LEN,
-            });
-        }
+    pub fn edit(&mut self, message: String, edited_at: Timestamp) -> Result<(), DomainError> {
+        validate_message(&message)?;
 
         self.message = message;
         self.edited_at = Some(edited_at);
         Ok(())
     }
+}
+
+fn validate_message(message: &str) -> Result<(), DomainError> {
+    if message.trim().is_empty() {
+        return Err(DomainError::EmptyNoteMessage);
+    }
+
+    if message.chars().count() > MAX_MESSAGE_LEN {
+        return Err(DomainError::NoteMessageTooLong {
+            max: MAX_MESSAGE_LEN,
+        });
+    }
+
+    Ok(())
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -98,14 +101,15 @@ impl NoteBook {
         message: String,
         created_at: Timestamp,
     ) -> Result<MessageId, DomainError> {
-        let id = MessageId(
-            self.next_note_id
-                .max(self.notes.last().map_or(0, |note| note.id.0))
-                + 1,
-        );
+        let next_id = self
+            .next_note_id
+            .max(self.notes.last().map_or(0, |note| note.id.0))
+            .checked_add(1)
+            .ok_or(DomainError::IdExhausted)?;
+        let id = MessageId(next_id);
         let note = Note::new(id, sent_by, sent_to, message, created_at)?;
 
-        self.next_note_id = id.0;
+        self.next_note_id = next_id;
         self.notes.push(note);
 
         Ok(id)
@@ -164,6 +168,8 @@ impl NoteBook {
                     &note.id.0.to_string(),
                 ]));
             }
+
+            note.validate()?;
         }
 
         Ok(())
@@ -473,5 +479,97 @@ mod tests {
 
         assert!(json.is_array());
         assert_eq!(json[0]["message"], "Привет");
+    }
+
+    #[test]
+    fn note_book_add_uses_counter_when_it_is_ahead() {
+        let mut book = NoteBook {
+            next_note_id: 5,
+            ..NoteBook::default()
+        };
+
+        let id = book
+            .add(
+                UserId::new(2),
+                UserId::new(3),
+                String::from("Первая"),
+                created_at(),
+            )
+            .unwrap();
+
+        assert_eq!(id, MessageId::new(6));
+        assert_eq!(book.next_note_id, 6);
+    }
+
+    #[test]
+    fn note_book_add_uses_last_note_when_it_is_ahead() {
+        let mut book = NoteBook::default();
+        book.push(
+            Note::new(
+                MessageId::new(10),
+                UserId::new(2),
+                UserId::new(3),
+                String::from("Десятая"),
+                created_at(),
+            )
+            .unwrap(),
+        );
+
+        let id = book
+            .add(
+                UserId::new(2),
+                UserId::new(3),
+                String::from("Одиннадцатая"),
+                created_at(),
+            )
+            .unwrap();
+
+        assert_eq!(id, MessageId::new(11));
+        assert_eq!(book.next_note_id, 11);
+    }
+
+    #[test]
+    fn note_book_add_fails_at_u64_max_without_mutation() {
+        let mut book = NoteBook {
+            next_note_id: u64::MAX,
+            ..NoteBook::default()
+        };
+
+        let result = book.add(
+            UserId::new(2),
+            UserId::new(3),
+            String::from("Текст"),
+            created_at(),
+        );
+
+        assert_eq!(result, Err(DomainError::IdExhausted));
+        assert_eq!(book.next_note_id, u64::MAX);
+        assert!(book.notes.is_empty());
+    }
+
+    #[test]
+    fn note_book_add_fails_when_last_note_id_is_u64_max() {
+        let mut book = NoteBook::default();
+        book.push(
+            Note::new(
+                MessageId::new(u64::MAX),
+                UserId::new(2),
+                UserId::new(3),
+                String::from("Последняя"),
+                created_at(),
+            )
+            .unwrap(),
+        );
+
+        let result = book.add(
+            UserId::new(2),
+            UserId::new(3),
+            String::from("Текст"),
+            created_at(),
+        );
+
+        assert_eq!(result, Err(DomainError::IdExhausted));
+        assert_eq!(book.next_note_id, 0);
+        assert_eq!(book.notes.len(), 1);
     }
 }

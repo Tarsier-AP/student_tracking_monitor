@@ -15,7 +15,7 @@ use crate::i18n::{tr, trf};
 use crate::models::note::MessageId;
 use crate::models::student::{StudentStatus, TaskStatus};
 use crate::models::{ComputerId, Role, StudentId, UserId};
-use crate::settings::{Settings, ThemeSetting};
+use crate::settings::{LoadedSettings, Settings, SettingsLoadWarning, ThemeSetting};
 use crate::storage::session::Session;
 use settings_dialog::SettingsDialog;
 use tabs::Tab;
@@ -73,6 +73,8 @@ struct Selection {
 
 struct Filters {
     show_archived: bool,
+    show_archived_users: bool,
+    show_users: bool,
     student_search: String,
     student_status: Option<StudentStatus>,
     in_class_only: bool,
@@ -84,6 +86,8 @@ impl Default for Filters {
     fn default() -> Self {
         Self {
             show_archived: false,
+            show_archived_users: false,
+            show_users: false,
             student_search: String::new(),
             student_status: None,
             in_class_only: false,
@@ -138,6 +142,18 @@ struct Notifier {
     at: Option<Instant>,
 }
 
+#[derive(Default)]
+struct ClosePrompt {
+    error: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClosePromptAction {
+    Cancel,
+    Retry,
+    Discard,
+}
+
 impl Notifier {
     fn set(&mut self, text: String, is_error: bool) {
         self.message = Some(text);
@@ -172,30 +188,51 @@ pub struct ClassroomManager {
     settings: Settings,
     data_dir: PathBuf,
     notifier: Notifier,
+    settings_warning: Option<SettingsLoadWarning>,
+    settings_save_error: Option<String>,
     tab: Tab,
     selection: Selection,
     filters: Filters,
     forms: Forms,
+    close_prompt: Option<ClosePrompt>,
+    discard_close: bool,
 }
 
 impl ClassroomManager {
-    pub fn new(mut session: Session, settings: Settings, data_dir: PathBuf) -> Self {
+    pub fn new(mut session: Session, loaded: LoadedSettings, data_dir: PathBuf) -> Self {
+        let LoadedSettings {
+            settings,
+            warning: settings_warning,
+        } = loaded;
         let first_computer = session
             .data()
             .lab()
             .computers()
             .first()
             .map(|computer| computer.id);
-        let notice = session.take_notice();
+        let mut notifier = Notifier::default();
+
+        if let Some(notice) = session.take_notice() {
+            notifier.message = Some(notice);
+            notifier.is_error = true;
+        }
+
+        if let Some(warning) = &settings_warning {
+            let warning = warning.message();
+            let message = match notifier.message.take() {
+                Some(notice) => format!("{notice} {warning}"),
+                None => warning,
+            };
+            notifier.set(message, true);
+        }
 
         Self {
             session,
             settings,
             data_dir,
-            notifier: Notifier {
-                message: notice,
-                ..Notifier::default()
-            },
+            notifier,
+            settings_warning,
+            settings_save_error: None,
             tab: Tab::default(),
             selection: Selection {
                 selected_computer: first_computer,
@@ -203,6 +240,80 @@ impl ClassroomManager {
             },
             filters: Filters::default(),
             forms: Forms::default(),
+            close_prompt: None,
+            discard_close: false,
+        }
+    }
+
+    fn handle_close_request(&mut self, ctx: &egui::Context) {
+        let close_requested = ctx.input(|input| input.viewport().close_requested());
+
+        if self.intercept_close_request(close_requested) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+    }
+
+    fn intercept_close_request(&mut self, close_requested: bool) -> bool {
+        if !close_requested {
+            return false;
+        }
+
+        if self.discard_close {
+            self.discard_close = false;
+            return false;
+        }
+
+        if !self.session.is_dirty() {
+            return false;
+        }
+
+        self.close_prompt.get_or_insert_default();
+        true
+    }
+
+    fn retry_close_save(&mut self) -> Result<(), String> {
+        match self.session.flush() {
+            Ok(()) => {
+                self.close_prompt = None;
+                Ok(())
+            }
+            Err(error) => {
+                if let Some(prompt) = &mut self.close_prompt {
+                    prompt.error = Some(error.clone());
+                }
+                self.notifier.set(error.clone(), true);
+                Err(error)
+            }
+        }
+    }
+
+    fn cancel_close(&mut self) {
+        self.close_prompt = None;
+    }
+
+    fn discard_and_close(&mut self) {
+        self.close_prompt = None;
+        self.discard_close = true;
+    }
+
+    fn apply_close_prompt_action(
+        &mut self,
+        ctx: &egui::Context,
+        action: Option<ClosePromptAction>,
+    ) {
+        match action {
+            Some(ClosePromptAction::Cancel) => self.cancel_close(),
+            #[allow(clippy::collapsible_match)]
+            Some(ClosePromptAction::Retry) => {
+                if self.retry_close_save().is_ok() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+            Some(ClosePromptAction::Discard) => {
+                self.discard_and_close();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            None => {}
         }
     }
 
@@ -471,6 +582,7 @@ impl ClassroomManager {
         ] {
             if widgets::tab_button(ui, self.tab == tab, label).clicked() {
                 self.tab = tab;
+                self.filters.show_users = false;
             }
         }
     }
@@ -519,9 +631,7 @@ impl ClassroomManager {
         if widgets::icon_button(ui, icon, label).clicked() {
             self.settings.theme = next;
             ui.ctx().set_theme(next);
-            if let Err(error) = self.settings.save(&self.data_dir) {
-                self.notifier.set(error, true);
-            }
+            self.persist_settings(ui.ctx());
         }
     }
 
@@ -554,6 +664,8 @@ impl ClassroomManager {
                     if let Some((message, is_error)) = self.notifier.current() {
                         let color = if is_error { palette.red } else { palette.green };
                         widgets::status_line(ui, color, message);
+                    } else if self.settings_save_error.is_some() {
+                        widgets::status_line(ui, palette.red, tr("Изменения не сохранены на диск"));
                     } else if let Some(error) = self.session.read_only() {
                         widgets::status_line(ui, palette.red, error);
                     } else if self.session.is_dirty() {
@@ -588,15 +700,43 @@ impl ClassroomManager {
         let palette = palette(ui.ctx());
         let read_only = self.session.read_only().map(str::to_owned);
 
-        let (color, text) = if let Some(reason) = read_only {
-            (palette.red, trf("Режим только чтения: {0}", &[&reason]))
+        enum Banner {
+            ReadOnly(String),
+            SettingsError(String),
+            SettingsWarning(String),
+            Dirty,
+        }
+
+        let banner = if let Some(warning) = &self.settings_warning {
+            let warning_message = warning.message();
+            let message = match &self.settings_save_error {
+                Some(error) if error.as_str() != warning_message.as_str() => {
+                    format!("{warning_message} {error}")
+                }
+                _ => warning_message,
+            };
+            Banner::SettingsWarning(message)
+        } else if let Some(error) = self.settings_save_error.clone() {
+            Banner::SettingsError(error)
+        } else if let Some(reason) = read_only {
+            Banner::ReadOnly(reason)
         } else if self.session.is_dirty() {
-            (
-                palette.amber,
-                tr("Изменения не сохранены на диск").to_owned(),
-            )
+            Banner::Dirty
         } else {
             return;
+        };
+
+        let (color, text) = match &banner {
+            Banner::ReadOnly(reason) => (
+                palette.red,
+                trf("Режим только чтения: {0}", &[reason.as_str()]),
+            ),
+            Banner::SettingsError(error) => (palette.red, error.clone()),
+            Banner::SettingsWarning(warning) => (palette.red, warning.clone()),
+            Banner::Dirty => (
+                palette.amber,
+                tr("Изменения не сохранены на диск").to_owned(),
+            ),
         };
 
         let response = egui::Panel::top("state_banner")
@@ -615,20 +755,52 @@ impl ClassroomManager {
                 ui.horizontal(|ui| {
                     widgets::status_line(ui, color, &text);
 
-                    if self.session.is_dirty() {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if widgets::small_button(
-                                ui,
-                                tr("Повторить"),
-                                ButtonKind::Secondary,
-                                true,
-                            )
-                            .clicked()
-                            {
-                                let result = self.session.flush();
-                                self.report(result, tr("Изменения сохранены"));
+                    match &banner {
+                        Banner::SettingsError(_) => {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if widgets::small_button(
+                                    ui,
+                                    tr("Повторить"),
+                                    ButtonKind::Secondary,
+                                    true,
+                                )
+                                .clicked()
+                                {
+                                    self.persist_settings(ui.ctx());
+                                }
+                            });
+                        }
+                        Banner::SettingsWarning(_) => {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if widgets::small_button(
+                                    ui,
+                                    tr("Настройки"),
+                                    ButtonKind::Secondary,
+                                    true,
+                                )
+                                .clicked()
+                                {
+                                    self.forms.settings = Some(SettingsDialog::new());
+                                }
+                            });
+                        }
+                        _ => {
+                            if self.session.is_dirty() {
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if widgets::small_button(
+                                        ui,
+                                        tr("Повторить"),
+                                        ButtonKind::Secondary,
+                                        true,
+                                    )
+                                    .clicked()
+                                    {
+                                        let result = self.session.flush();
+                                        self.report(result, tr("Изменения сохранены"));
+                                    }
+                                });
                             }
-                        });
+                        }
                     }
                 });
             });
@@ -651,23 +823,29 @@ impl ClassroomManager {
                     .show(ui, |ui| self.draw_main(ui));
             }
             Tab::Students => {
-                let rect = egui::Panel::right("student_details")
-                    .exact_size(340.0)
-                    .show_separator_line(false)
-                    .frame(Self::side_frame(palette))
-                    .show(ui, |ui| self.draw_students_details(ui))
-                    .response
-                    .rect;
+                if self.filters.show_users {
+                    egui::CentralPanel::default()
+                        .frame(Self::central_frame(palette))
+                        .show(ui, |ui| self.draw_students(ui));
+                } else {
+                    let rect = egui::Panel::right("student_details")
+                        .exact_size(340.0)
+                        .show_separator_line(false)
+                        .frame(Self::side_frame(palette))
+                        .show(ui, |ui| self.draw_students_details(ui))
+                        .response
+                        .rect;
 
-                egui::CentralPanel::default()
-                    .frame(Self::central_frame(palette))
-                    .show(ui, |ui| self.draw_students(ui));
+                    egui::CentralPanel::default()
+                        .frame(Self::central_frame(palette))
+                        .show(ui, |ui| self.draw_students(ui));
 
-                ui.painter().vline(
-                    rect.left() + 0.5,
-                    rect.y_range(),
-                    Stroke::new(1.0, palette.hairline),
-                );
+                    ui.painter().vline(
+                        rect.left() + 0.5,
+                        rect.y_range(),
+                        Stroke::new(1.0, palette.hairline),
+                    );
+                }
             }
             Tab::Queue => {
                 let rect = egui::Panel::right("queue_details")
@@ -712,6 +890,10 @@ impl ClassroomManager {
 }
 
 impl eframe::App for ClassroomManager {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.handle_close_request(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if theme::begin_frame(ui.ctx()) {
             let style = ui.ctx().global_style();
@@ -727,10 +909,6 @@ impl eframe::App for ClassroomManager {
         self.notifier.expire(&ctx);
         theme::end_frame(&ctx);
     }
-
-    fn on_exit(&mut self, _gl: std::option::Option<&eframe::glow::Context>) {
-        let _ = self.session.flush();
-    }
 }
 
 fn role_label(role: Role) -> &'static str {
@@ -739,5 +917,339 @@ fn role_label(role: Role) -> &'static str {
         Role::Supervisor => tr("Руководитель"),
         Role::Mentor => tr("Ментор"),
         Role::Student => tr("Студент"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::data::AppData;
+    use crate::storage::store::MemoryStore;
+    use std::fs;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static TEST_COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "classroom_manager_ui_settings_{name}_{}_{}",
+            std::process::id(),
+            TEST_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn manager(store: MemoryStore) -> ClassroomManager {
+        let session = Session::open(Box::new(store));
+        ClassroomManager::new(
+            session,
+            LoadedSettings {
+                settings: Settings::default(),
+                warning: None,
+            },
+            PathBuf::from("."),
+        )
+    }
+
+    fn dirty_manager() -> (ClassroomManager, MemoryStore) {
+        let store = MemoryStore::new(AppData::default());
+        store.set_fail_saves(true);
+        let mut manager = manager(store.clone());
+
+        let result = manager.session.change(|data| {
+            data.add_user(String::from("Иван Иванов"), Role::Mentor)?;
+            Ok(())
+        });
+
+        assert!(result.is_err());
+        assert!(manager.session.is_dirty());
+        assert_eq!(manager.session.data().roster().users().len(), 1);
+        assert_eq!(store.stored_data().roster().users().len(), 0);
+
+        (manager, store)
+    }
+
+    fn close_request_commands(
+        manager: &mut ClassroomManager,
+        ctx: &egui::Context,
+    ) -> Vec<egui::ViewportCommand> {
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .expect("root viewport")
+            .events
+            .push(egui::ViewportEvent::Close);
+
+        let mut output = ctx.run_logic(&input, |ctx| manager.handle_close_request(ctx));
+        output
+            .viewport_commands
+            .remove(&egui::ViewportId::ROOT)
+            .unwrap_or_default()
+    }
+
+    fn action_commands(
+        manager: &mut ClassroomManager,
+        ctx: &egui::Context,
+        action: ClosePromptAction,
+    ) -> Vec<egui::ViewportCommand> {
+        let input = egui::RawInput::default();
+        let mut output = ctx.run_logic(&input, |ctx| {
+            manager.apply_close_prompt_action(ctx, Some(action));
+        });
+        output
+            .viewport_commands
+            .remove(&egui::ViewportId::ROOT)
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn close_with_clean_session_is_not_intercepted() {
+        let store = MemoryStore::new(AppData::default());
+        let mut manager = manager(store);
+        let ctx = egui::Context::default();
+
+        assert!(!manager.session.is_dirty());
+        assert!(!manager.intercept_close_request(true));
+        assert!(manager.close_prompt.is_none());
+
+        let commands = close_request_commands(&mut manager, &ctx);
+        assert!(!commands.contains(&egui::ViewportCommand::CancelClose));
+    }
+
+    #[test]
+    fn close_with_read_only_session_is_not_intercepted() {
+        let store = MemoryStore::default();
+        store.set_fail_load(true);
+        let mut manager = manager(store);
+        let ctx = egui::Context::default();
+
+        assert!(manager.session.read_only().is_some());
+        assert!(!manager.session.is_dirty());
+        assert!(!manager.intercept_close_request(true));
+        assert!(manager.close_prompt.is_none());
+
+        let commands = close_request_commands(&mut manager, &ctx);
+        assert!(!commands.contains(&egui::ViewportCommand::CancelClose));
+    }
+
+    #[test]
+    fn close_with_dirty_session_waits_for_successful_retry() {
+        let (mut manager, store) = dirty_manager();
+        let ctx = egui::Context::default();
+
+        let commands = close_request_commands(&mut manager, &ctx);
+        assert!(commands.contains(&egui::ViewportCommand::CancelClose));
+        assert!(manager.close_prompt.is_some());
+        assert!(manager.session.is_dirty());
+
+        store.set_fail_saves(false);
+        let commands = action_commands(&mut manager, &ctx, ClosePromptAction::Retry);
+
+        assert!(commands.contains(&egui::ViewportCommand::Close));
+        assert!(!commands.contains(&egui::ViewportCommand::CancelClose));
+        assert!(!manager.session.is_dirty());
+        assert!(manager.close_prompt.is_none());
+        assert_eq!(store.stored_data().roster().users().len(), 1);
+
+        let commands = close_request_commands(&mut manager, &ctx);
+        assert!(!commands.contains(&egui::ViewportCommand::CancelClose));
+    }
+
+    #[test]
+    fn failed_retry_keeps_changes_and_blocks_close() {
+        let (mut manager, store) = dirty_manager();
+        let ctx = egui::Context::default();
+
+        let commands = close_request_commands(&mut manager, &ctx);
+        assert!(commands.contains(&egui::ViewportCommand::CancelClose));
+
+        let commands = action_commands(&mut manager, &ctx, ClosePromptAction::Retry);
+
+        assert!(!commands.contains(&egui::ViewportCommand::Close));
+        assert!(manager.session.is_dirty());
+        assert!(manager.close_prompt.is_some());
+        assert!(manager.close_prompt.as_ref().unwrap().error.is_some());
+        assert_eq!(manager.session.data().roster().users().len(), 1);
+        assert_eq!(store.stored_data().roster().users().len(), 0);
+
+        let commands = close_request_commands(&mut manager, &ctx);
+        assert!(commands.contains(&egui::ViewportCommand::CancelClose));
+    }
+
+    #[test]
+    fn cancel_close_preserves_dirty_changes() {
+        let (mut manager, store) = dirty_manager();
+        let ctx = egui::Context::default();
+
+        let commands = close_request_commands(&mut manager, &ctx);
+        assert!(commands.contains(&egui::ViewportCommand::CancelClose));
+
+        let commands = action_commands(&mut manager, &ctx, ClosePromptAction::Cancel);
+
+        assert!(!commands.contains(&egui::ViewportCommand::Close));
+        assert!(manager.close_prompt.is_none());
+        assert!(manager.session.is_dirty());
+        assert_eq!(manager.session.data().roster().users().len(), 1);
+        assert_eq!(store.stored_data().roster().users().len(), 0);
+
+        let commands = close_request_commands(&mut manager, &ctx);
+        assert!(commands.contains(&egui::ViewportCommand::CancelClose));
+    }
+
+    #[test]
+    fn failed_settings_save_is_visible_and_retryable() {
+        let root = temp_dir("save_retry");
+        let data_dir = root.join("data");
+        fs::write(&data_dir, "block").unwrap();
+        let session = Session::open(Box::new(MemoryStore::new(AppData::default())));
+        let mut manager = ClassroomManager::new(
+            session,
+            LoadedSettings {
+                settings: Settings::default(),
+                warning: None,
+            },
+            data_dir.clone(),
+        );
+        let ctx = egui::Context::default();
+
+        manager.settings.theme = ThemeSetting::Dark;
+        manager.persist_settings(&ctx);
+
+        assert!(manager.settings_save_error.is_some());
+        assert!(manager.settings_warning.is_none());
+        assert!(
+            manager
+                .notifier
+                .current()
+                .is_some_and(|(_, is_error)| is_error)
+        );
+        assert!(!data_dir.join("settings.json").exists());
+
+        fs::remove_file(&data_dir).unwrap();
+        manager.persist_settings(&ctx);
+
+        assert!(manager.settings_save_error.is_none());
+        assert!(manager.settings_warning.is_none());
+        assert!(
+            manager
+                .notifier
+                .current()
+                .is_some_and(|(_, is_error)| !is_error)
+        );
+        let loaded = Settings::load(&data_dir);
+        assert!(loaded.warning.is_none());
+        assert_eq!(loaded.settings.theme, ThemeSetting::Dark);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn corrupt_settings_are_blocked_until_explicit_recovery() {
+        let root = temp_dir("corrupt_recovery");
+        let path = root.join("settings.json");
+        fs::write(&path, "{ not json").unwrap();
+        let loaded = Settings::load(&root);
+        let session = Session::open(Box::new(MemoryStore::new(AppData::default())));
+        let mut manager = ClassroomManager::new(session, loaded, root.clone());
+        let ctx = egui::Context::default();
+
+        assert!(manager.settings_warning.is_some());
+        assert!(
+            manager
+                .notifier
+                .current()
+                .is_some_and(|(_, is_error)| is_error)
+        );
+
+        manager.settings.theme = ThemeSetting::Dark;
+        manager.persist_settings(&ctx);
+
+        assert!(manager.settings_save_error.is_some());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{ not json");
+
+        manager.recover_settings(&ctx);
+
+        assert!(manager.settings_warning.is_none());
+        assert!(manager.settings_save_error.is_none());
+        assert_eq!(
+            fs::read_to_string(root.join("settings.json.bak")).unwrap(),
+            "{ not json"
+        );
+        let reloaded = Settings::load(&root);
+        assert!(reloaded.warning.is_none());
+        assert_eq!(reloaded.settings.theme, ThemeSetting::Dark);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn corruption_found_during_save_enters_recovery() {
+        let root = temp_dir("save_time_corrupt");
+        let path = root.join("settings.json");
+        let session = Session::open(Box::new(MemoryStore::new(AppData::default())));
+        let mut manager = ClassroomManager::new(
+            session,
+            LoadedSettings {
+                settings: Settings {
+                    theme: ThemeSetting::Dark,
+                    ..Settings::default()
+                },
+                warning: None,
+            },
+            root.clone(),
+        );
+        let ctx = egui::Context::default();
+
+        fs::write(&path, "{ not json").unwrap();
+        manager.persist_settings(&ctx);
+
+        assert!(manager.settings_warning.is_some());
+        assert!(manager.settings_save_error.is_some());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{ not json");
+
+        manager.recover_settings(&ctx);
+
+        assert!(manager.settings_warning.is_none());
+        assert!(manager.settings_save_error.is_none());
+        assert_eq!(
+            fs::read_to_string(root.join("settings.json.bak")).unwrap(),
+            "{ not json"
+        );
+        let reloaded = Settings::load(&root);
+        assert!(reloaded.warning.is_none());
+        assert_eq!(reloaded.settings.theme, ThemeSetting::Dark);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn explicit_discard_is_the_only_dirty_close_without_save() {
+        let (mut manager, store) = dirty_manager();
+        let ctx = egui::Context::default();
+
+        let commands = close_request_commands(&mut manager, &ctx);
+        assert!(commands.contains(&egui::ViewportCommand::CancelClose));
+
+        let commands = action_commands(&mut manager, &ctx, ClosePromptAction::Discard);
+        assert!(commands.contains(&egui::ViewportCommand::Close));
+        assert!(manager.discard_close);
+        assert!(manager.close_prompt.is_none());
+
+        let commands = close_request_commands(&mut manager, &ctx);
+        assert!(!commands.contains(&egui::ViewportCommand::CancelClose));
+        assert!(!manager.discard_close);
+
+        let commands = close_request_commands(&mut manager, &ctx);
+        assert!(commands.contains(&egui::ViewportCommand::CancelClose));
+        assert!(manager.close_prompt.is_some());
+
+        store.set_fail_saves(false);
+        <ClassroomManager as eframe::App>::on_exit(&mut manager, None);
+
+        assert!(manager.session.is_dirty());
+        assert_eq!(store.stored_data().roster().users().len(), 0);
     }
 }

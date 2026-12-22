@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::{tr, trf};
+use crate::models::error::DomainError;
 use crate::models::student::{parse_repositories, parse_task};
 use crate::models::{PresenceStatus, Role, Student, StudentDetails, StudentId, User, UserId};
 
@@ -18,23 +19,41 @@ pub struct Roster {
 impl Roster {
     // MARK: ID-counters
 
-    pub fn new_user_id(&mut self) -> UserId {
-        self.next_user_id = self
-            .next_user_id
-            .max(self.users.iter().map(|user| user.id.0).max().unwrap_or(0))
-            + 1;
-        UserId(self.next_user_id)
+    fn next_user_id_value(&self) -> Result<u64, DomainError> {
+        let max = self.users.iter().map(|user| user.id.0).max().unwrap_or(0);
+
+        self.next_user_id
+            .max(max)
+            .checked_add(1)
+            .ok_or(DomainError::IdExhausted)
     }
 
-    pub fn new_student_id(&mut self) -> StudentId {
-        self.next_student_id = self.next_student_id.max(
-            self.students
-                .iter()
-                .map(|student| student.id.0)
-                .max()
-                .unwrap_or(0),
-        ) + 1;
-        StudentId(self.next_student_id)
+    fn next_student_id_value(&self) -> Result<u64, DomainError> {
+        let max = self
+            .students
+            .iter()
+            .map(|student| student.id.0)
+            .max()
+            .unwrap_or(0);
+
+        self.next_student_id
+            .max(max)
+            .checked_add(1)
+            .ok_or(DomainError::IdExhausted)
+    }
+
+    #[cfg(test)]
+    pub fn new_user_id(&mut self) -> Result<UserId, DomainError> {
+        let id = self.next_user_id_value()?;
+        self.next_user_id = id;
+        Ok(UserId(id))
+    }
+
+    #[cfg(test)]
+    pub fn new_student_id(&mut self) -> Result<StudentId, DomainError> {
+        let id = self.next_student_id_value()?;
+        self.next_student_id = id;
+        Ok(StudentId(id))
     }
 
     // MARK: Lookup
@@ -92,9 +111,9 @@ impl Roster {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        let user_ids: HashSet<UserId> = self.users.iter().map(|user| user.id).collect();
+        let users: HashMap<UserId, &User> = self.users.iter().map(|user| (user.id, user)).collect();
 
-        if user_ids.len() != self.users.len() {
+        if users.len() != self.users.len() {
             return Err(tr("Пользователи с одинаковым id").to_owned());
         }
 
@@ -117,24 +136,26 @@ impl Roster {
             }
         }
 
+        for user in &self.users {
+            user.validate()?;
+        }
+
         for student in &self.students {
-            if !user_ids.contains(&student.user_id) {
+            let Some(user) = users.get(&student.user_id) else {
                 #[rustfmt::skip]
                 return Err(trf("У студента {0} нет пользователя", &[
                     &student.id.0.to_string(),
                 ]));
-            }
+            };
 
-            if student
-                .task()
-                .as_ref()
-                .is_some_and(|task| task.title.trim().is_empty())
-            {
+            if user.is_archived() {
                 #[rustfmt::skip]
-                return Err(trf("У студента {0} пустое задание", &[
-                    &student.id.0.to_string(),
+                return Err(trf("Пользователь {0} в архиве, но связан со студентом", &[
+                    &student.user_id.0.to_string(),
                 ]));
             }
+
+            student.validate()?;
         }
 
         Ok(())
@@ -147,17 +168,19 @@ impl Roster {
         let mut student =
             Student::new(StudentId(0), UserId(0), group.trim().to_owned(), Vec::new())?;
 
-        let user_id = self.new_user_id();
-        let student_id = self.new_student_id();
+        let user_id = self.next_user_id_value().map_err(DomainError::message)?;
+        let student_id = self.next_student_id_value().map_err(DomainError::message)?;
 
-        user.id = user_id;
-        student.user_id = user_id;
-        student.id = student_id;
+        user.id = UserId(user_id);
+        student.user_id = UserId(user_id);
+        student.id = StudentId(student_id);
 
+        self.next_user_id = user_id;
+        self.next_student_id = student_id;
         self.users.push(user);
         self.students.push(student);
 
-        Ok(student_id)
+        Ok(StudentId(student_id))
     }
 
     pub fn add_user(&mut self, full_name: String, role: Role) -> Result<UserId, String> {
@@ -166,12 +189,13 @@ impl Roster {
         }
 
         let mut user = User::new(UserId(0), full_name.trim().to_owned(), role)?;
-        let user_id = self.new_user_id();
-        user.id = user_id;
+        let user_id = self.next_user_id_value().map_err(DomainError::message)?;
+        user.id = UserId(user_id);
 
         self.users.push(user);
+        self.next_user_id = user_id;
 
-        Ok(user_id)
+        Ok(UserId(user_id))
     }
 
     // MARK: Changes
@@ -229,6 +253,28 @@ impl Roster {
     }
 
     // MARK: Archive
+
+    pub fn archive_user(&mut self, id: UserId) -> Result<(), String> {
+        let index = self.user_index(id).ok_or(tr("Пользователь не найден"))?;
+
+        if self.has_students_of(id) {
+            return Err(tr("Нельзя архивировать пользователя, связанного со студентом").into());
+        }
+
+        if self.users[index].role == Role::Student {
+            return Err(tr("Студента архивируйте через его профиль").into());
+        }
+
+        self.users[index].archive();
+        Ok(())
+    }
+
+    pub fn restore_user(&mut self, id: UserId) -> Result<(), String> {
+        let index = self.user_index(id).ok_or(tr("Пользователь не найден"))?;
+
+        self.users[index].restore();
+        Ok(())
+    }
 
     pub fn archive_student(&mut self, id: StudentId) -> Result<(), String> {
         let student = self.student_mut(id).ok_or(tr("Студент не найден"))?;
@@ -369,5 +415,230 @@ mod tests {
 
         assert!(roster.user(UserId(1)).is_none());
         assert!(roster.has_students_of(UserId(2)));
+    }
+
+    #[test]
+    fn archive_and_restore_user() {
+        let mut roster = make_roster();
+        let id = UserId(1);
+
+        roster.archive_user(id).unwrap();
+        assert!(roster.user(id).unwrap().is_archived());
+        roster.validate().unwrap();
+
+        roster.restore_user(id).unwrap();
+        assert!(!roster.user(id).unwrap().is_archived());
+        roster.validate().unwrap();
+    }
+
+    #[test]
+    fn archive_user_linked_to_student_fails_without_orphan() {
+        let mut roster = make_roster();
+        let student_user_id = roster.student(StudentId(1)).unwrap().user_id;
+
+        assert_eq!(
+            roster.archive_user(student_user_id).unwrap_err(),
+            tr("Нельзя архивировать пользователя, связанного со студентом")
+        );
+        assert!(roster.student(StudentId(1)).is_some());
+        assert!(roster.has_students_of(student_user_id));
+        assert!(!roster.user(student_user_id).unwrap().is_archived());
+    }
+
+    #[test]
+    fn archive_user_rejects_student_role_without_linked_student() {
+        let mut roster = make_roster();
+        let student_user_id = roster.student(StudentId(1)).unwrap().user_id;
+        roster
+            .students
+            .retain(|student| student.user_id != student_user_id);
+
+        assert_eq!(
+            roster.archive_user(student_user_id).unwrap_err(),
+            tr("Студента архивируйте через его профиль")
+        );
+        assert!(!roster.user(student_user_id).unwrap().is_archived());
+    }
+
+    #[test]
+    fn validate_rejects_archived_user_linked_to_student() {
+        let mut roster = make_roster();
+        let student_user_id = roster.student(StudentId(1)).unwrap().user_id;
+        let index = roster.user_index(student_user_id).unwrap();
+        roster.users[index].archive();
+
+        assert_eq!(
+            roster.validate().unwrap_err(),
+            trf(
+                "Пользователь {0} в архиве, но связан со студентом",
+                &[&student_user_id.0.to_string()]
+            )
+        );
+    }
+
+    #[test]
+    fn archive_and_restore_unknown_user_fail() {
+        let mut roster = make_roster();
+
+        assert!(roster.archive_user(UserId(99)).is_err());
+        assert!(roster.restore_user(UserId(99)).is_err());
+    }
+
+    #[test]
+    fn new_user_id_uses_counter_when_it_is_ahead() {
+        let mut roster = Roster {
+            next_user_id: 5,
+            ..Roster::default()
+        };
+
+        assert_eq!(roster.new_user_id().unwrap(), UserId(6));
+        assert_eq!(roster.next_user_id, 6);
+    }
+
+    #[test]
+    fn new_user_id_uses_existing_max_when_it_is_ahead() {
+        let mut roster = Roster::default();
+        roster
+            .users
+            .push(User::new(UserId(10), String::from("Иван Иванов"), Role::Mentor).unwrap());
+
+        assert_eq!(roster.new_user_id().unwrap(), UserId(11));
+        assert_eq!(roster.next_user_id, 11);
+    }
+
+    #[test]
+    fn new_user_id_fails_at_u64_max_without_mutation() {
+        let mut roster = Roster {
+            next_user_id: u64::MAX,
+            ..Roster::default()
+        };
+        roster
+            .users
+            .push(User::new(UserId(10), String::from("Иван Иванов"), Role::Mentor).unwrap());
+
+        assert_eq!(roster.new_user_id(), Err(DomainError::IdExhausted));
+        assert_eq!(roster.next_user_id, u64::MAX);
+        assert_eq!(roster.users.len(), 1);
+    }
+
+    #[test]
+    fn new_user_id_fails_when_existing_id_is_u64_max() {
+        let mut roster = Roster::default();
+        roster
+            .users
+            .push(User::new(UserId(u64::MAX), String::from("Иван Иванов"), Role::Mentor).unwrap());
+
+        assert_eq!(roster.new_user_id(), Err(DomainError::IdExhausted));
+        assert_eq!(roster.next_user_id, 0);
+        assert_eq!(roster.users.len(), 1);
+    }
+
+    #[test]
+    fn add_user_fails_at_u64_max_without_mutation() {
+        let mut roster = Roster {
+            next_user_id: u64::MAX,
+            ..Roster::default()
+        };
+
+        assert!(
+            roster
+                .add_user(String::from("Иван Иванов"), Role::Mentor)
+                .is_err()
+        );
+        assert_eq!(roster.next_user_id, u64::MAX);
+        assert!(roster.users.is_empty());
+    }
+
+    #[test]
+    fn new_student_id_uses_counter_when_it_is_ahead() {
+        let mut roster = Roster {
+            next_student_id: 5,
+            ..Roster::default()
+        };
+
+        assert_eq!(roster.new_student_id().unwrap(), StudentId(6));
+        assert_eq!(roster.next_student_id, 6);
+    }
+
+    #[test]
+    fn new_student_id_uses_existing_max_when_it_is_ahead() {
+        let mut roster = Roster::default();
+        roster.students.push(
+            Student::new(StudentId(10), UserId(1), String::from("ИС-21"), Vec::new()).unwrap(),
+        );
+
+        assert_eq!(roster.new_student_id().unwrap(), StudentId(11));
+        assert_eq!(roster.next_student_id, 11);
+    }
+
+    #[test]
+    fn new_student_id_fails_at_u64_max_without_mutation() {
+        let mut roster = Roster {
+            next_student_id: u64::MAX,
+            ..Roster::default()
+        };
+        roster.students.push(
+            Student::new(StudentId(10), UserId(1), String::from("ИС-21"), Vec::new()).unwrap(),
+        );
+
+        assert_eq!(roster.new_student_id(), Err(DomainError::IdExhausted));
+        assert_eq!(roster.next_student_id, u64::MAX);
+        assert_eq!(roster.students.len(), 1);
+    }
+
+    #[test]
+    fn new_student_id_fails_when_existing_id_is_u64_max() {
+        let mut roster = Roster::default();
+        roster.students.push(
+            Student::new(
+                StudentId(u64::MAX),
+                UserId(1),
+                String::from("ИС-21"),
+                Vec::new(),
+            )
+            .unwrap(),
+        );
+
+        assert_eq!(roster.new_student_id(), Err(DomainError::IdExhausted));
+        assert_eq!(roster.next_student_id, 0);
+        assert_eq!(roster.students.len(), 1);
+    }
+
+    #[test]
+    fn add_student_fails_when_user_id_exhausted_without_mutation() {
+        let mut roster = Roster {
+            next_user_id: u64::MAX,
+            next_student_id: 7,
+            ..Roster::default()
+        };
+
+        assert!(
+            roster
+                .add_student(String::from("Пётр Петров"), String::from("ИС-21"))
+                .is_err()
+        );
+        assert_eq!(roster.next_user_id, u64::MAX);
+        assert_eq!(roster.next_student_id, 7);
+        assert!(roster.users.is_empty());
+        assert!(roster.students.is_empty());
+    }
+
+    #[test]
+    fn add_student_fails_when_student_id_exhausted_without_mutation() {
+        let mut roster = Roster {
+            next_user_id: 7,
+            next_student_id: u64::MAX,
+            ..Roster::default()
+        };
+
+        assert!(
+            roster
+                .add_student(String::from("Пётр Петров"), String::from("ИС-21"))
+                .is_err()
+        );
+        assert_eq!(roster.next_user_id, 7);
+        assert_eq!(roster.next_student_id, u64::MAX);
+        assert!(roster.users.is_empty());
+        assert!(roster.students.is_empty());
     }
 }

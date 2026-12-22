@@ -9,9 +9,10 @@ use std::collections::HashMap;
 use crate::i18n::{tr, trf};
 use crate::models::student::{StudentStatus, TaskStatus};
 use crate::models::{PresenceStatus, Role, StudentId, UserId};
+use crate::storage::data::AppData;
 use crate::ui::theme::{Palette, palette};
 use crate::ui::widgets::{self, ButtonKind};
-use crate::ui::{ClassroomManager, CreateForm};
+use crate::ui::{ClassroomManager, CreateForm, Filters, role_label};
 
 struct StudentView {
     name: String,
@@ -31,8 +32,56 @@ struct StudentView {
     user_id: UserId,
 }
 
+fn note_author_options(data: &AppData) -> Vec<(UserId, String)> {
+    data.roster()
+        .users()
+        .iter()
+        .filter(|user| !user.is_archived() && user.role.can_author_notes())
+        .map(|user| (user.id, user.full_name.clone()))
+        .collect()
+}
+
+fn can_add_note(current: Option<UserId>, authors: &[(UserId, String)], text: &str) -> bool {
+    authors.iter().any(|(id, _)| Some(*id) == current) && !text.trim().is_empty()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StudentListEmptyState {
+    EmptyDataset,
+    NoMatches,
+}
+
+fn has_active_student_filters(filters: &Filters, has_archived_students: bool) -> bool {
+    !filters.student_search.trim().is_empty()
+        || filters.student_status.is_some()
+        || filters.in_class_only
+        || (!filters.show_archived && has_archived_students)
+}
+
+fn student_list_empty_state(
+    has_students: bool,
+    has_archived_students: bool,
+    items_empty: bool,
+    filters: &Filters,
+) -> Option<StudentListEmptyState> {
+    if !items_empty {
+        return None;
+    }
+
+    if !has_students || !has_active_student_filters(filters, has_archived_students) {
+        Some(StudentListEmptyState::EmptyDataset)
+    } else {
+        Some(StudentListEmptyState::NoMatches)
+    }
+}
+
 impl ClassroomManager {
     pub(crate) fn draw_students(&mut self, ui: &mut egui::Ui) {
+        if self.filters.show_users {
+            self.draw_users(ui);
+            return;
+        }
+
         let palette = palette(ui.ctx());
         let active = self
             .session
@@ -106,6 +155,10 @@ impl ClassroomManager {
                 {
                     self.forms.create_form = Some(CreateForm::User);
                 }
+                if widgets::button(ui, tr("Пользователи"), ButtonKind::Secondary, true).clicked()
+                {
+                    self.filters.show_users = true;
+                }
                 ui.add_space(6.0);
                 ui.checkbox(&mut self.filters.show_archived, tr("Архив"));
             });
@@ -118,6 +171,168 @@ impl ClassroomManager {
                     .color(palette.muted),
             );
         }
+    }
+
+    fn draw_users(&mut self, ui: &mut egui::Ui) {
+        let palette = palette(ui.ctx());
+        let active = self
+            .session
+            .data()
+            .roster()
+            .users()
+            .iter()
+            .filter(|user| user.role != Role::Student && !user.is_archived())
+            .count();
+        let archived = self
+            .session
+            .data()
+            .roster()
+            .users()
+            .iter()
+            .filter(|user| user.role != Role::Student && user.is_archived())
+            .count();
+
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(tr("Пользователи"))
+                    .size(18.0)
+                    .color(palette.text),
+            );
+            ui.label(
+                RichText::new(active.to_string())
+                    .monospace()
+                    .size(13.0)
+                    .color(palette.muted),
+            );
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::button(ui, tr("+ Пользователь"), ButtonKind::Primary, true).clicked()
+                {
+                    self.forms.create_form = Some(CreateForm::User);
+                }
+                if widgets::button(ui, tr("Студенты"), ButtonKind::Secondary, true).clicked()
+                {
+                    self.filters.show_users = false;
+                }
+                ui.add_space(6.0);
+                ui.checkbox(&mut self.filters.show_archived_users, tr("Архив"));
+            });
+        });
+
+        if archived > 0 {
+            ui.label(
+                RichText::new(trf("В архиве: {0}", &[&archived.to_string()]))
+                    .size(12.0)
+                    .color(palette.muted),
+            );
+        }
+
+        ui.add_space(8.0);
+        widgets::divider(ui);
+        ui.add_space(4.0);
+
+        let show_archived = self.filters.show_archived_users;
+        let rows: Vec<(UserId, String, String, bool)> = self
+            .session
+            .data()
+            .roster()
+            .users()
+            .iter()
+            .filter(|user| user.role != Role::Student && (show_archived || !user.is_archived()))
+            .map(|user| {
+                let role = role_label(user.role);
+                let archived = user.is_archived();
+                let meta = if archived {
+                    trf("Архив · {0}", &[role])
+                } else {
+                    role.to_owned()
+                };
+                (user.id, user.full_name.clone(), meta, archived)
+            })
+            .collect();
+
+        if rows.is_empty() {
+            if archived > 0 && !show_archived {
+                widgets::empty_state(
+                    ui,
+                    tr("Нет активных пользователей"),
+                    tr("Отметьте «Архив», чтобы увидеть архивных"),
+                );
+            } else {
+                widgets::empty_state(
+                    ui,
+                    tr("Пользователей пока нет"),
+                    tr("Добавьте первого пользователя кнопкой «+ Пользователь»"),
+                );
+            }
+            return;
+        }
+
+        egui::ScrollArea::vertical()
+            .id_salt("users_list")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+
+                for (id, name, meta, archived) in rows {
+                    ui.horizontal(|ui| {
+                        let action_width = 96.0;
+                        let spacing = ui.spacing().item_spacing.x;
+                        let text_width = (ui.available_width() - action_width - spacing).max(0.0);
+
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(text_width, 48.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.set_width(text_width);
+                                ui.spacing_mut().item_spacing.y = 1.0;
+                                ui.add_space(7.0);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&name).size(14.0).color(palette.text),
+                                    )
+                                    .truncate(),
+                                );
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&meta).size(12.0).color(palette.secondary),
+                                    )
+                                    .truncate(),
+                                );
+                            },
+                        );
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let archive_label = if archived {
+                                tr("Вернуть")
+                            } else {
+                                tr("В архив")
+                            };
+                            if widgets::small_button(ui, archive_label, ButtonKind::Quiet, true)
+                                .clicked()
+                            {
+                                let was_current =
+                                    !archived && self.session.data().current_user() == Some(id);
+                                let result = self.session.change(|data| {
+                                    if archived {
+                                        data.restore_user(id)
+                                    } else {
+                                        data.archive_user(id)
+                                    }
+                                });
+                                let message = if archived {
+                                    tr("Пользователь восстановлен")
+                                } else if was_current {
+                                    tr("Пользователь в архиве, автор заметок сброшен")
+                                } else {
+                                    tr("Пользователь в архиве")
+                                };
+                                self.report(result, message);
+                            }
+                        });
+                    });
+                }
+            });
     }
 
     fn student_list_items(
@@ -181,16 +396,29 @@ impl ClassroomManager {
         ui: &mut egui::Ui,
         items: Vec<(StudentId, String, String, egui::Color32)>,
     ) {
-        if items.is_empty() {
-            if self.filters.student_search.trim().is_empty() {
-                widgets::empty_state(
-                    ui,
-                    tr("Студентов пока нет"),
-                    tr("Добавьте первого студента кнопкой «+ Студент»"),
-                );
-            } else {
-                widgets::empty_state(ui, tr("Ничего не найдено"), tr("Измените поисковый запрос"));
+        let students = self.session.data().roster().students();
+        let empty_state = student_list_empty_state(
+            !students.is_empty(),
+            students.iter().any(|student| student.is_archived()),
+            items.is_empty(),
+            &self.filters,
+        );
+
+        match empty_state {
+            Some(StudentListEmptyState::EmptyDataset) => widgets::empty_state(
+                ui,
+                tr("Студентов пока нет"),
+                tr("Добавьте первого студента кнопкой «+ Студент»"),
+            ),
+            Some(StudentListEmptyState::NoMatches) => {
+                let hint = if self.filters.student_search.trim().is_empty() {
+                    tr("Измените фильтры")
+                } else {
+                    tr("Измените поисковый запрос")
+                };
+                widgets::empty_state(ui, tr("Ничего не найдено"), hint);
             }
+            None => {}
         }
         egui::ScrollArea::vertical()
             .id_salt("students_list")
@@ -474,15 +702,7 @@ impl ClassroomManager {
     }
 
     fn draw_note_author(&mut self, ui: &mut egui::Ui, palette: Palette) -> Vec<(UserId, String)> {
-        let authors: Vec<(UserId, String)> = self
-            .session
-            .data()
-            .roster()
-            .users()
-            .iter()
-            .filter(|user| !user.is_archived && user.role != Role::Student)
-            .map(|user| (user.id, user.full_name.clone()))
-            .collect();
+        let authors = note_author_options(self.session.data());
 
         let current = self.session.data().current_user();
         let selected_name = current
@@ -600,15 +820,143 @@ impl ClassroomManager {
         ui.add_space(10.0);
         widgets::field_multiline(ui, tr("Новая заметка"), &mut self.forms.note_text, 3);
 
-        let can_add = authors
-            .iter()
-            .any(|(id, _)| Some(*id) == self.session.data().current_user())
-            && !self.forms.note_text.trim().is_empty();
+        let can_add = can_add_note(
+            self.session.data().current_user(),
+            authors,
+            &self.forms.note_text,
+        );
 
         if widgets::small_button(ui, tr("Добавить заметку"), ButtonKind::Primary, can_add).clicked()
         {
             let result = self.add_note(recipient);
             self.report(result, tr("Заметка добавлена"));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truly_empty_student_dataset_shows_empty_dataset_state() {
+        let filters = Filters::default();
+
+        assert_eq!(
+            student_list_empty_state(false, false, true, &filters),
+            Some(StudentListEmptyState::EmptyDataset)
+        );
+    }
+
+    #[test]
+    fn data_without_active_filters_has_no_empty_state() {
+        let filters = Filters::default();
+
+        assert!(!has_active_student_filters(&filters, false));
+        assert_eq!(student_list_empty_state(true, false, false, &filters), None);
+    }
+
+    #[test]
+    fn text_search_no_match_shows_no_matches() {
+        let filters = Filters {
+            student_search: "Иван".into(),
+            ..Filters::default()
+        };
+
+        assert!(has_active_student_filters(&filters, false));
+        assert_eq!(
+            student_list_empty_state(true, false, true, &filters),
+            Some(StudentListEmptyState::NoMatches)
+        );
+    }
+
+    #[test]
+    fn status_filter_no_match_shows_no_matches() {
+        let filters = Filters {
+            student_status: Some(StudentStatus::AtComputer),
+            ..Filters::default()
+        };
+
+        assert!(has_active_student_filters(&filters, false));
+        assert_eq!(
+            student_list_empty_state(true, false, true, &filters),
+            Some(StudentListEmptyState::NoMatches)
+        );
+    }
+
+    #[test]
+    fn archived_filter_no_match_shows_no_matches() {
+        let filters = Filters::default();
+
+        assert!(has_active_student_filters(&filters, true));
+        assert_eq!(
+            student_list_empty_state(true, true, true, &filters),
+            Some(StudentListEmptyState::NoMatches)
+        );
+    }
+
+    #[test]
+    fn in_class_filter_no_match_shows_no_matches() {
+        let filters = Filters {
+            in_class_only: true,
+            ..Filters::default()
+        };
+
+        assert!(has_active_student_filters(&filters, false));
+        assert_eq!(
+            student_list_empty_state(true, false, true, &filters),
+            Some(StudentListEmptyState::NoMatches)
+        );
+    }
+
+    #[test]
+    fn note_author_options_include_only_active_admin_and_mentor() {
+        let mut data = AppData::default();
+        let admin = data.add_user("Админ".into(), Role::Admin).unwrap();
+        let mentor = data.add_user("Ментор".into(), Role::Mentor).unwrap();
+        let supervisor = data
+            .add_user("Руководитель".into(), Role::Supervisor)
+            .unwrap();
+        data.add_student("Студент".into(), "ИС-21".into()).unwrap();
+
+        let options = note_author_options(&data);
+        let ids: Vec<UserId> = options.iter().map(|(id, _)| *id).collect();
+
+        assert_eq!(ids, [admin, mentor]);
+        assert!(!ids.contains(&supervisor));
+
+        data.archive_user(mentor).unwrap();
+        let ids: Vec<UserId> = note_author_options(&data)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(ids, [admin]);
+    }
+
+    #[test]
+    fn previously_selected_author_becoming_ineligible_cannot_continue() {
+        let mut data = AppData::default();
+        let author = data.add_user("Ментор".into(), Role::Mentor).unwrap();
+        let recipient = data
+            .add_user("Получатель".into(), Role::Supervisor)
+            .unwrap();
+        data.set_current_user(author).unwrap();
+
+        let mut value = serde_json::to_value(&data).unwrap();
+        value["users"][0]["role"] = serde_json::json!("Supervisor");
+        let mut data: AppData = serde_json::from_value(value).unwrap();
+
+        assert_eq!(data.current_user(), Some(author));
+        let authors = note_author_options(&data);
+        assert!(!authors.iter().any(|(id, _)| *id == author));
+        assert!(!can_add_note(data.current_user(), &authors, "Текст"));
+
+        let timestamp: Timestamp = "2026-11-24T12:00:00Z".parse().unwrap();
+        assert_eq!(
+            data.add_note(recipient, String::from("Текст"), timestamp)
+                .unwrap_err(),
+            tr("Нужен ментор или администратор как автор заметок")
+        );
+        assert!(data.validate().is_err());
     }
 }

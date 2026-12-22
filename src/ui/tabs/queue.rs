@@ -67,15 +67,6 @@ impl ClassroomManager {
             return;
         }
 
-        if self.session.data().queue().is_empty() {
-            widgets::empty_state(
-                ui,
-                tr("Очередь пуста"),
-                tr("Поставьте студента в очередь из его профиля"),
-            );
-            return;
-        }
-
         let names = self.session.data().student_names();
 
         let items: Vec<(usize, crate::models::StudentId, String, String)> = self

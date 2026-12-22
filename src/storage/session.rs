@@ -104,7 +104,10 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{Computer, ComputerId, Role, Student, StudentId, User, UserId};
+    use crate::models::{
+        Computer, ComputerId, ComputerPosition, MAX_GRID_DIMENSION, Role, Student, StudentId, User,
+        UserId,
+    };
     use crate::storage::store::MemoryStore;
 
     fn valid_data() -> AppData {
@@ -298,6 +301,33 @@ mod tests {
         assert!(session.read_only().is_some());
         assert!(session.data().roster.users.is_empty());
         assert!(session.data().roster.students.is_empty());
+    }
+
+    #[test]
+    fn load_with_out_of_bounds_layout_enters_read_only_without_clipping() {
+        let mut data = valid_data();
+        let computer_id = ComputerId::new(1);
+        data.lab
+            .computers
+            .push(Computer::new(computer_id, "PC-01".into(), "101".into(), 2).unwrap());
+        data.lab.room_layout.positions.push(ComputerPosition::new(
+            computer_id,
+            MAX_GRID_DIMENSION,
+            0,
+        ));
+
+        let store = MemoryStore::new(data);
+        let handle = store.clone();
+        let session = Session::open(Box::new(store));
+
+        let reason = session.read_only().unwrap();
+
+        assert!(reason.contains(&MAX_GRID_DIMENSION.to_string()));
+        assert_eq!(
+            handle.stored_data().lab.room_layout.positions[0].grid_x,
+            MAX_GRID_DIMENSION
+        );
+        assert!(session.data().lab.room_layout.positions.is_empty());
     }
 
     #[test]

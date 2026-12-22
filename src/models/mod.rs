@@ -28,10 +28,8 @@ pub use note::{Note, NoteBook};
 
 pub use queue::WaitingQueue;
 
-pub use room_layout::{ComputerPosition, RoomLayout};
+pub use room_layout::{ComputerPosition, MAX_GRID_DIMENSION, RoomLayout};
 
 pub use student::{PresenceStatus, Student, StudentDetails, StudentId};
 
 pub use user::{Role, User, UserId};
-
-pub use error::DomainError;

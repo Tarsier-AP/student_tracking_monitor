@@ -8,6 +8,9 @@ use crate::i18n::{tr, trf};
 
 id_type!(StudentId);
 
+const MAX_REPOSITORIES: usize = 20;
+const MAX_LINE_LEN: usize = 2_048;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 pub enum PresenceStatus {
     Absent,
@@ -59,6 +62,22 @@ pub struct Task {
     pub redmine_url: Option<Url>,
     pub status: TaskStatus,
     pub deadline: Option<Date>,
+}
+
+impl Task {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.title.trim().is_empty() {
+            return Err(tr("Название задания не может быть пустым").to_owned());
+        }
+
+        if let Some(url) = &self.redmine_url
+            && !matches!(url.scheme(), "http" | "https")
+        {
+            return Err(tr("Ссылка должна быть http или https").to_owned());
+        }
+
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -116,13 +135,8 @@ impl Student {
         group: String,
         repositories: Vec<Url>,
     ) -> Result<Self, String> {
-        if group.trim().is_empty() {
-            return Err(tr("Группа отсутствует. Попробуйте ещё раз").to_owned());
-        }
-
-        if Self::has_duplicates(&repositories) {
-            return Err(tr("Список содержит повторяющиеся репозитории").to_owned());
-        }
+        validate_group(&group)?;
+        validate_repositories(&repositories)?;
 
         Ok(Self {
             id,
@@ -137,10 +151,19 @@ impl Student {
         })
     }
 
-    pub fn set_group(&mut self, group: String) -> Result<(), String> {
-        if group.trim().is_empty() {
-            return Err(tr("Группа отсутствует. Попробуйте ещё раз").to_owned());
+    pub fn validate(&self) -> Result<(), String> {
+        validate_group(&self.group)?;
+
+        if let Some(task) = &self.task {
+            task.validate()?;
         }
+
+        validate_repositories(&self.repositories)?;
+        Ok(())
+    }
+
+    pub fn set_group(&mut self, group: String) -> Result<(), String> {
+        validate_group(&group)?;
         self.group = group;
 
         Ok(())
@@ -187,10 +210,7 @@ impl Student {
     }
 
     pub fn set_task(&mut self, task: Task) -> Result<(), String> {
-        if task.title.trim().is_empty() {
-            return Err(tr("Название задания не может быть пустым").to_owned());
-        }
-
+        task.validate()?;
         self.task = Some(task);
         Ok(())
     }
@@ -200,19 +220,9 @@ impl Student {
     }
 
     pub fn set_repositories(&mut self, repositories: Vec<Url>) -> Result<(), String> {
-        if Self::has_duplicates(&repositories) {
-            return Err(tr("Список содержит повторяющиеся репозитории").to_owned());
-        }
-
+        validate_repositories(&repositories)?;
         self.repositories = repositories;
         Ok(())
-    }
-
-    fn has_duplicates(repositories: &[Url]) -> bool {
-        repositories
-            .iter()
-            .enumerate()
-            .any(|(index, repository)| repositories[..index].contains(repository))
     }
 
     pub fn set_last_visit(&mut self, last_visit: Timestamp) {
@@ -279,27 +289,21 @@ pub fn parse_task(
     let redmine_url = if url_text.is_empty() {
         None
     } else {
-        let url = Url::parse(url_text).map_err(|_| tr("Неверная ссылка").to_owned())?;
-
-        if !matches!(url.scheme(), "http" | "https") {
-            return Err(tr("Ссылка должна быть http или https").to_owned());
-        }
-
-        Some(url)
+        Some(Url::parse(url_text).map_err(|_| tr("Неверная ссылка").to_owned())?)
     };
 
-    Ok(Some(Task {
+    let task = Task {
         title: title.to_owned(),
         redmine_url,
         status,
         deadline,
-    }))
+    };
+    task.validate()?;
+
+    Ok(Some(task))
 }
 
 pub fn parse_repositories(text: &str) -> Result<Vec<Url>, String> {
-    const MAX_REPOSITORIES: usize = 20;
-    const MAX_LINE_LEN: usize = 2_048;
-
     let mut repositories = Vec::new();
 
     for line in text.lines() {
@@ -309,19 +313,11 @@ pub fn parse_repositories(text: &str) -> Result<Vec<Url>, String> {
             continue;
         }
 
-        if line.chars().count() > MAX_LINE_LEN {
-            return Err(trf("Слишком длинная ссылка: {0}", &[line]));
-        }
-
-        if repositories.len() >= MAX_REPOSITORIES {
-            return Err(tr("Слишком много репозиториев").to_owned());
-        }
+        validate_repository_length(line)?;
+        validate_repository_limit(repositories.len() + 1)?;
 
         let repository = Url::parse(line).map_err(|_| trf("Неверная ссылка: {0}", &[line]))?;
-
-        if !matches!(repository.scheme(), "http" | "https" | "ssh" | "git") {
-            return Err(trf("Недопустимая схема ссылки: {0}", &[line]));
-        }
+        validate_repository_scheme(&repository, line)?;
 
         if repositories.contains(&repository) {
             return Err(tr("Список содержит повторяющиеся репозитории").to_owned());
@@ -331,6 +327,64 @@ pub fn parse_repositories(text: &str) -> Result<Vec<Url>, String> {
     }
 
     Ok(repositories)
+}
+
+fn validate_group(group: &str) -> Result<(), String> {
+    if group.trim().is_empty() {
+        return Err(tr("Группа отсутствует. Попробуйте ещё раз").to_owned());
+    }
+
+    Ok(())
+}
+
+fn validate_repository_length(text: &str) -> Result<(), String> {
+    if text.chars().count() > MAX_LINE_LEN {
+        return Err(trf("Слишком длинная ссылка: {0}", &[text]));
+    }
+
+    Ok(())
+}
+
+fn validate_repository_limit(count: usize) -> Result<(), String> {
+    if count > MAX_REPOSITORIES {
+        return Err(tr("Слишком много репозиториев").to_owned());
+    }
+
+    Ok(())
+}
+
+fn validate_repository_scheme(repository: &Url, display: &str) -> Result<(), String> {
+    if !matches!(repository.scheme(), "http" | "https" | "ssh" | "git") {
+        return Err(trf("Недопустимая схема ссылки: {0}", &[display]));
+    }
+
+    Ok(())
+}
+
+fn validate_repository(repository: &Url) -> Result<(), String> {
+    validate_repository_length(repository.as_str())?;
+    validate_repository_scheme(repository, repository.as_str())
+}
+
+fn validate_repositories(repositories: &[Url]) -> Result<(), String> {
+    validate_repository_limit(repositories.len())?;
+
+    for repository in repositories {
+        validate_repository(repository)?;
+    }
+
+    if has_duplicate_repositories(repositories) {
+        return Err(tr("Список содержит повторяющиеся репозитории").to_owned());
+    }
+
+    Ok(())
+}
+
+fn has_duplicate_repositories(repositories: &[Url]) -> bool {
+    repositories
+        .iter()
+        .enumerate()
+        .any(|(index, repository)| repositories[..index].contains(repository))
 }
 
 #[cfg(test)]

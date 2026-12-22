@@ -5,10 +5,11 @@ use serde::{Deserialize, Serialize};
 use jiff::Timestamp;
 
 use crate::logic::assignment;
+use crate::models::error::DomainError;
 use crate::models::note::MessageId;
 use crate::models::{
-    Computer, ComputerAvailability, ComputerDetails, ComputerId, DomainError, Note, NoteBook,
-    PresenceStatus, Role, Student, StudentDetails, StudentId, UserId, WaitingQueue,
+    Computer, ComputerAvailability, ComputerDetails, ComputerId, Note, NoteBook, PresenceStatus,
+    Role, Student, StudentDetails, StudentId, UserId, WaitingQueue,
 };
 
 use super::lab::Lab;
@@ -87,6 +88,26 @@ impl AppData {
 
         self.lab.validate()?;
 
+        if let Some(user_id) = self.current_user {
+            let Some(index) = self.roster.user_index(user_id) else {
+                #[rustfmt::skip]
+                return Err(trf("Текущий пользователь {0} не найден", &[
+                    &user_id.0.to_string(),
+                ]));
+            };
+
+            if self.roster.users[index].is_archived {
+                #[rustfmt::skip]
+                return Err(trf("Текущий пользователь {0} в архиве", &[
+                    &user_id.0.to_string(),
+                ]));
+            }
+
+            if !self.roster.users[index].role.can_author_notes() {
+                return Err(tr("Нужен ментор или администратор как автор заметок").into());
+            }
+        }
+
         let mut assigned = HashSet::new();
 
         let students: HashMap<StudentId, &Student> = self
@@ -106,6 +127,12 @@ impl AppData {
                 }
 
                 match students.get(student_id) {
+                    Some(student) if student.is_archived() => {
+                        #[rustfmt::skip]
+                        return Err(trf("Студент {0} в архиве, но сидит за компьютером", &[
+                            &student_id.0.to_string(),
+                        ]));
+                    }
                     Some(student) if student.presence_status() == PresenceStatus::AtComputer => {}
                     Some(_) => {
                         #[rustfmt::skip]
@@ -457,8 +484,8 @@ impl AppData {
             return Err(tr("Пользователь в архиве").into());
         }
 
-        if self.roster.users[index].role == Role::Student {
-            return Err(tr("Студент не может быть автором заметки").into());
+        if !self.roster.users[index].role.can_author_notes() {
+            return Err(tr("Нужен ментор или администратор как автор заметок").into());
         }
 
         self.current_user = Some(id);
@@ -488,8 +515,8 @@ impl AppData {
             return Err(tr("Автор в архиве").into());
         }
 
-        if self.roster.users[author_index].role == Role::Student {
-            return Err(tr("Студент не может быть автором заметки").into());
+        if !self.roster.users[author_index].role.can_author_notes() {
+            return Err(tr("Нужен ментор или администратор как автор заметок").into());
         }
 
         let recipient_index = self
@@ -503,17 +530,7 @@ impl AppData {
 
         self.notebook
             .add(sent_by, sent_to, message, created_at)
-            .map_err(Self::note_error)
-    }
-
-    fn note_error(error: DomainError) -> String {
-        match error {
-            DomainError::EmptyNoteMessage => tr("Заметка не может быть пустой").to_owned(),
-            DomainError::NoteMessageTooLong { max } => {
-                trf("Сообщение длиннее {0} символов", &[&max.to_string()])
-            }
-            DomainError::NoteNotFound => tr("Заметка не найдена").to_owned(),
-        }
+            .map_err(DomainError::message)
     }
 
     pub fn edit_note(
@@ -533,7 +550,7 @@ impl AppData {
 
         self.notebook
             .edit(id, message, edited_at)
-            .map_err(Self::note_error)
+            .map_err(DomainError::message)
     }
 
     pub fn can_edit_note(&self, note: &Note) -> bool {
@@ -545,6 +562,20 @@ impl AppData {
     }
 
     // MARK: Archive
+
+    pub fn archive_user(&mut self, id: UserId) -> Result<(), String> {
+        self.roster.archive_user(id)?;
+
+        if self.current_user == Some(id) {
+            self.current_user = None;
+        }
+
+        Ok(())
+    }
+
+    pub fn restore_user(&mut self, id: UserId) -> Result<(), String> {
+        self.roster.restore_user(id)
+    }
 
     pub fn archive_student(&mut self, id: StudentId) -> Result<(), String> {
         self.roster.archive_student(id)
@@ -595,8 +626,10 @@ mod tests {
     use crate::models::note::{MAX_MESSAGE_LEN, MessageId};
     use crate::models::student::{Task, TaskStatus};
     use crate::models::{
-        ComputerAvailability, ComputerPosition, Note, PresenceStatus, Role, StudentId, User, UserId,
+        ComputerAvailability, ComputerPosition, MAX_GRID_DIMENSION, MAX_TEXT_LEN, Note,
+        PresenceStatus, Role, StudentId, User, UserId,
     };
+    use serde_json::json;
     use url::Url;
 
     fn later() -> Timestamp {
@@ -663,6 +696,28 @@ mod tests {
             .unwrap();
 
         data
+    }
+
+    fn finish_load_fixture(mutate: impl FnOnce(&mut serde_json::Value)) -> Result<AppData, String> {
+        let mut value = serde_json::to_value(sample_data()).unwrap();
+        mutate(&mut value);
+        let data: AppData = serde_json::from_value(value).expect("fixture must deserialize");
+        data.finish_load()
+    }
+
+    fn assert_finish_load_rejects(label: &str, mutate: impl FnOnce(&mut serde_json::Value)) {
+        let result = finish_load_fixture(mutate);
+        let Some(error) = result.err() else {
+            panic!("{label} should be rejected");
+        };
+
+        assert!(!error.is_empty(), "{label} must return an error message");
+    }
+
+    fn assert_finish_load_accepts(label: &str, mutate: impl FnOnce(&mut serde_json::Value)) {
+        if let Err(error) = finish_load_fixture(mutate) {
+            panic!("{label} should be accepted: {error}");
+        }
     }
 
     #[test]
@@ -827,6 +882,26 @@ mod tests {
     }
 
     #[test]
+    fn validation_rejects_layout_coordinates_past_bound() {
+        let mut data = sample_data();
+        data.lab.room_layout.positions[0].grid_x = MAX_GRID_DIMENSION;
+
+        let error = data.validate().unwrap_err();
+
+        assert!(error.contains(&MAX_GRID_DIMENSION.to_string()));
+    }
+
+    #[test]
+    fn finish_load_rejects_u64_max_layout_coordinate() {
+        let mut data = sample_data();
+        data.lab.room_layout.positions[0].grid_y = u64::MAX;
+
+        let error = data.finish_load().unwrap_err();
+
+        assert!(error.contains(&MAX_GRID_DIMENSION.to_string()));
+    }
+
+    #[test]
     fn validation_rejects_student_assigned_twice() {
         let mut data = sample_data();
         let mut second =
@@ -869,10 +944,10 @@ mod tests {
     fn ids_are_unique_and_increasing() {
         let mut data = AppData::default();
 
-        assert_eq!(data.roster.new_student_id(), StudentId(1));
-        assert_eq!(data.roster.new_student_id(), StudentId(2));
-        assert_eq!(data.roster.new_user_id(), UserId(1));
-        assert_eq!(data.lab.new_computer_id(), ComputerId(1));
+        assert_eq!(data.roster.new_student_id().unwrap(), StudentId(1));
+        assert_eq!(data.roster.new_student_id().unwrap(), StudentId(2));
+        assert_eq!(data.roster.new_user_id().unwrap(), UserId(1));
+        assert_eq!(data.lab.new_computer_id().unwrap(), ComputerId(1));
     }
 
     #[test]
@@ -1321,9 +1396,9 @@ mod tests {
     fn new_ids_skip_existing_max() {
         let mut data = sample_data();
 
-        assert_eq!(data.roster.new_user_id(), UserId(2));
-        assert_eq!(data.roster.new_student_id(), StudentId(11));
-        assert_eq!(data.lab.new_computer_id(), ComputerId(6));
+        assert_eq!(data.roster.new_user_id().unwrap(), UserId(2));
+        assert_eq!(data.roster.new_student_id().unwrap(), StudentId(11));
+        assert_eq!(data.lab.new_computer_id().unwrap(), ComputerId(6));
     }
 
     #[test]
@@ -1388,6 +1463,121 @@ mod tests {
         assert!(data.restore_student(StudentId::new(99)).is_err());
         assert!(data.archive_computer(ComputerId::new(99)).is_err());
         assert!(data.restore_computer(ComputerId::new(99)).is_err());
+        assert!(data.archive_user(UserId::new(99)).is_err());
+        assert!(data.restore_user(UserId::new(99)).is_err());
+    }
+
+    #[test]
+    fn archive_and_restore_user_preserves_notes_and_clears_current_user() {
+        let mut data = sample_data();
+        let author = data.add_user("Пётр Петров".into(), Role::Mentor).unwrap();
+
+        data.set_current_user(author).unwrap();
+        let note_id = data
+            .add_note(UserId::new(1), "Заметка от архивируемого".into(), later())
+            .unwrap();
+
+        data.archive_user(author).unwrap();
+
+        assert!(data.roster.user(author).unwrap().is_archived());
+        assert_eq!(data.current_user(), None);
+        assert_eq!(
+            data.set_current_user(author).unwrap_err(),
+            tr("Пользователь в архиве")
+        );
+        assert!(
+            data.add_note(UserId::new(1), "Новая заметка".into(), now())
+                .is_err()
+        );
+        assert!(data.notebook.get(note_id).is_some());
+        assert_eq!(
+            data.notebook.get(note_id).unwrap().message,
+            "Заметка от архивируемого"
+        );
+        assert_eq!(data.notebook.get(note_id).unwrap().sent_by, author);
+        assert!(
+            data.recent_notes(UserId::new(1), 50)
+                .iter()
+                .any(|note| note.id == note_id)
+        );
+        data.validate().unwrap();
+
+        let json = serde_json::to_string(&data).unwrap();
+        let loaded = serde_json::from_str::<AppData>(&json)
+            .unwrap()
+            .finish_load()
+            .unwrap();
+        assert!(loaded.roster.user(author).unwrap().is_archived());
+        assert!(loaded.notebook.get(note_id).is_some());
+
+        data.restore_user(author).unwrap();
+        assert!(!data.roster.user(author).unwrap().is_archived());
+        assert_eq!(data.current_user(), None);
+        data.set_current_user(author).unwrap();
+        assert_eq!(data.current_user(), Some(author));
+    }
+
+    #[test]
+    fn archived_user_cannot_be_note_author_or_recipient() {
+        let mut data = sample_data();
+        let author = data.add_user("Пётр Петров".into(), Role::Mentor).unwrap();
+        let recipient = data
+            .add_user("Мария Сидорова".into(), Role::Mentor)
+            .unwrap();
+
+        data.archive_user(recipient).unwrap();
+        data.set_current_user(author).unwrap();
+        assert_eq!(
+            data.add_note(recipient, "Текст".into(), later())
+                .unwrap_err(),
+            tr("Получатель в архиве")
+        );
+
+        data.archive_user(author).unwrap();
+        assert_eq!(data.current_user(), None);
+        assert_eq!(
+            data.set_current_user(author).unwrap_err(),
+            tr("Пользователь в архиве")
+        );
+        assert_eq!(
+            data.add_note(UserId::new(1), "Текст".into(), later())
+                .unwrap_err(),
+            tr("Текущий пользователь не выбран")
+        );
+    }
+
+    #[test]
+    fn archive_user_linked_to_student_fails_without_orphan() {
+        let mut data = sample_data();
+        let current = data.add_user("Пётр Петров".into(), Role::Mentor).unwrap();
+        let student_user = data.roster.students[0].user_id;
+
+        data.set_current_user(current).unwrap();
+        assert_eq!(
+            data.archive_user(student_user).unwrap_err(),
+            tr("Нельзя архивировать пользователя, связанного со студентом")
+        );
+        assert_eq!(data.current_user(), Some(current));
+        assert_eq!(data.roster.students[0].user_id, student_user);
+        assert!(data.roster.user(student_user).is_some());
+        assert!(data.roster.has_students_of(student_user));
+        assert!(!data.roster.user(student_user).unwrap().is_archived());
+    }
+
+    #[test]
+    fn archiving_other_user_preserves_current_user() {
+        let mut data = sample_data();
+        let current = data.add_user("Пётр Петров".into(), Role::Mentor).unwrap();
+        let other = data
+            .add_user("Мария Сидорова".into(), Role::Mentor)
+            .unwrap();
+
+        data.set_current_user(current).unwrap();
+        data.archive_user(other).unwrap();
+
+        assert!(data.roster.user(other).unwrap().is_archived());
+        assert_eq!(data.current_user(), Some(current));
+        data.validate().unwrap();
     }
 
     #[test]
@@ -1519,6 +1709,68 @@ mod tests {
     }
 
     #[test]
+    fn note_author_role_matrix_covers_selection_and_creation() {
+        let policy_error = tr("Нужен ментор или администратор как автор заметок");
+
+        for (role, allowed) in [
+            (Role::Admin, true),
+            (Role::Mentor, true),
+            (Role::Supervisor, false),
+            (Role::Student, false),
+        ] {
+            let mut data = sample_data();
+            data.roster.users[0].role = role;
+
+            let selection = data.set_current_user(UserId::new(1));
+            if allowed {
+                selection.unwrap();
+                assert_eq!(data.current_user(), Some(UserId::new(1)));
+                data.add_note(UserId::new(1), String::from("Текст"), later())
+                    .unwrap();
+                assert_eq!(data.notebook.len(), 2);
+            } else {
+                assert_eq!(selection.unwrap_err(), policy_error);
+                assert_eq!(data.current_user(), None);
+            }
+
+            let mut direct = sample_data();
+            direct.roster.users[0].role = role;
+            direct.current_user = Some(UserId::new(1));
+            let created = direct.add_note(UserId::new(1), String::from("Текст"), later());
+            if allowed {
+                created.unwrap();
+                assert_eq!(direct.notebook.len(), 2);
+            } else {
+                assert_eq!(created.unwrap_err(), policy_error);
+                assert_eq!(direct.notebook.len(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn previously_selected_author_becoming_ineligible_cannot_create_notes() {
+        let mut data = sample_data();
+        let author = data.add_user("Пётр Петров".into(), Role::Mentor).unwrap();
+        data.set_current_user(author).unwrap();
+
+        let index = data.roster.user_index(author).unwrap();
+        data.roster.users[index].role = Role::Supervisor;
+
+        let policy_error = tr("Нужен ментор или администратор как автор заметок");
+        let before = data.notebook.len();
+
+        assert_eq!(data.current_user(), Some(author));
+        assert_eq!(
+            data.add_note(UserId::new(1), String::from("Текст"), later())
+                .unwrap_err(),
+            policy_error
+        );
+        assert_eq!(data.notebook.len(), before);
+        assert_eq!(data.set_current_user(author).unwrap_err(), policy_error);
+        assert_eq!(data.validate().unwrap_err(), policy_error);
+    }
+
+    #[test]
     fn add_note_rejects_unknown_or_archived_recipient() {
         let mut data = sample_data();
         data.set_current_user(UserId::new(1)).unwrap();
@@ -1596,6 +1848,65 @@ mod tests {
                 .is_err()
         );
         assert_eq!(data.lab.next_computer_id, 0);
+    }
+
+    #[test]
+    fn exhausted_id_allocators_fail_without_mutation() {
+        let mut data = AppData::default();
+        data.roster.next_user_id = u64::MAX;
+        data.roster.next_student_id = u64::MAX;
+        data.lab.next_computer_id = u64::MAX;
+
+        let user_error = data
+            .add_user(String::from("Иван Иванов"), Role::Mentor)
+            .unwrap_err();
+        let student_error = data
+            .add_student(String::from("Пётр Петров"), String::from("ИС-21"))
+            .unwrap_err();
+        let computer_error = data
+            .add_computer(String::from("PC-01"), String::from("101"), 2)
+            .unwrap_err();
+        let expected = crate::i18n::tr("Свободные идентификаторы закончились");
+
+        assert_eq!(user_error, expected);
+        assert_eq!(student_error, expected);
+        assert_eq!(computer_error, expected);
+        assert_eq!(data.roster.next_user_id, u64::MAX);
+        assert_eq!(data.roster.next_student_id, u64::MAX);
+        assert_eq!(data.lab.next_computer_id, u64::MAX);
+        assert!(data.roster.users.is_empty());
+        assert!(data.roster.students.is_empty());
+        assert!(data.lab.computers.is_empty());
+        assert!(data.lab.room_layout.positions.is_empty());
+    }
+
+    #[test]
+    fn add_note_fails_when_note_ids_exhausted_without_mutation() {
+        let mut data = sample_data();
+        data.set_current_user(UserId::new(1)).unwrap();
+        data.notebook.push(
+            Note::new(
+                MessageId::new(u64::MAX),
+                UserId::new(1),
+                UserId::new(1),
+                String::from("Последняя"),
+                later(),
+            )
+            .unwrap(),
+        );
+        data.notebook.normalize_counter();
+        let count = data.notebook.len();
+
+        let error = data
+            .add_note(UserId::new(1), String::from("Текст"), later())
+            .unwrap_err();
+
+        assert_eq!(
+            error,
+            crate::i18n::tr("Свободные идентификаторы закончились")
+        );
+        assert_eq!(data.notebook.next_id(), u64::MAX);
+        assert_eq!(data.notebook.len(), count);
     }
 
     #[test]
@@ -1859,6 +2170,378 @@ mod tests {
         assert_eq!(
             data.queue.iter().copied().collect::<Vec<_>>(),
             [StudentId::new(10)]
+        );
+    }
+
+    #[test]
+    fn finish_load_rejects_invalid_user_fields_from_json() {
+        assert_finish_load_rejects("empty user full_name", |value| {
+            value["users"][0]["full_name"] = json!("   ");
+        });
+
+        for email in [
+            "plain",
+            "a@b@c",
+            "@example.com",
+            "user@",
+            " @ ",
+            "user @example.com",
+            " user@example.com ",
+        ] {
+            assert_finish_load_rejects("invalid user email", |value| {
+                value["users"][0]["email"] = json!(email);
+            });
+        }
+
+        assert_finish_load_rejects("too long user email", |value| {
+            value["users"][0]["email"] = json!(format!("{}@a", "x".repeat(253)));
+        });
+
+        for phone in ["123_456", "   ", " +7 999 000-00-00 "] {
+            assert_finish_load_rejects("invalid user phone", |value| {
+                value["users"][0]["phone"] = json!(phone);
+            });
+        }
+
+        assert_finish_load_rejects("too long user phone", |value| {
+            value["users"][0]["phone"] = json!("1".repeat(33));
+        });
+    }
+
+    #[test]
+    fn finish_load_rejects_invalid_student_fields_from_json() {
+        assert_finish_load_rejects("empty student group", |value| {
+            value["students"][0]["group"] = json!("  ");
+        });
+
+        assert_finish_load_rejects("empty task title", |value| {
+            value["students"][0]["task"]["title"] = json!(" ");
+        });
+
+        assert_finish_load_rejects("invalid task url scheme", |value| {
+            value["students"][0]["task"]["redmine_url"] =
+                json!("ftp://redmine.example.com/issues/1");
+        });
+
+        assert_finish_load_rejects("invalid repository scheme", |value| {
+            value["students"][0]["repositories"] = json!(["ftp://github.com/example/project"]);
+        });
+
+        assert_finish_load_rejects("too many repositories", |value| {
+            let repositories: Vec<String> = (0..=20)
+                .map(|index| format!("https://example.com/{index}"))
+                .collect();
+            value["students"][0]["repositories"] = json!(repositories);
+        });
+
+        assert_finish_load_rejects("duplicate repositories", |value| {
+            value["students"][0]["repositories"] = json!([
+                "https://github.com/example/project",
+                "https://github.com/example/project"
+            ]);
+        });
+
+        assert_finish_load_rejects("too long repository url", |value| {
+            let prefix = "https://example.com/";
+            let repository = format!("{prefix}{}", "a".repeat(2049 - prefix.len()));
+            value["students"][0]["repositories"] = json!([repository]);
+        });
+    }
+
+    #[test]
+    fn finish_load_rejects_invalid_computer_fields_from_json() {
+        assert_finish_load_rejects("empty computer name", |value| {
+            value["computers"][0]["name"] = json!("   ");
+        });
+
+        assert_finish_load_rejects("empty computer room", |value| {
+            value["computers"][0]["room"] = json!(" ");
+        });
+
+        assert_finish_load_rejects("zero computer capacity", |value| {
+            value["computers"][0]["max_student"] = json!(0);
+        });
+
+        assert_finish_load_rejects("too many seated students", |value| {
+            let mut second = value["students"][0].clone();
+            second["id"] = json!(11);
+            value["students"].as_array_mut().unwrap().push(second);
+            value["computers"][0]["max_student"] = json!(1);
+            value["computers"][0]["current_students"] = json!([10, 11]);
+        });
+
+        assert_finish_load_rejects("too long computer description", |value| {
+            value["computers"][0]["description"] = json!("x".repeat(MAX_TEXT_LEN + 1));
+        });
+
+        assert_finish_load_rejects("too long computer inventory code", |value| {
+            value["computers"][0]["inventory_code"] = json!("x".repeat(MAX_TEXT_LEN + 1));
+        });
+
+        for mac in ["AA:BB:CC:DD:EE", "aa:bb:cc:dd:ee:ff", "AA-BB-CC-DD-EE-FF"] {
+            assert_finish_load_rejects("invalid or non-normalized mac", |value| {
+                value["computers"][0]["mac"] = json!(mac);
+            });
+        }
+
+        for ip in ["999.168.1.10", "2001:0DB8::1", " 192.168.1.10 "] {
+            assert_finish_load_rejects("invalid or non-canonical ip", |value| {
+                value["computers"][0]["ip"] = json!(ip);
+            });
+        }
+    }
+
+    #[test]
+    fn finish_load_rejects_invalid_note_fields_from_json() {
+        assert_finish_load_rejects("empty note message", |value| {
+            value["notes"][0]["message"] = json!("");
+        });
+
+        assert_finish_load_rejects("whitespace note message", |value| {
+            value["notes"][0]["message"] = json!(" \n\t ");
+        });
+
+        assert_finish_load_rejects("too long note message", |value| {
+            value["notes"][0]["message"] = json!("x".repeat(MAX_MESSAGE_LEN + 1));
+        });
+
+        assert_finish_load_rejects("duplicate note ids", |value| {
+            let mut duplicate = value["notes"][0].clone();
+            duplicate["message"] = json!("Дубль");
+            value["notes"].as_array_mut().unwrap().push(duplicate);
+        });
+
+        assert_finish_load_rejects("decreasing note ids", |value| {
+            let mut earlier = value["notes"][0].clone();
+            earlier["id"] = json!(0);
+            value["notes"].as_array_mut().unwrap().push(earlier);
+        });
+
+        assert_finish_load_rejects("missing note author", |value| {
+            value["notes"][0]["sent_by"] = json!(99);
+        });
+
+        assert_finish_load_rejects("missing note recipient", |value| {
+            value["notes"][0]["sent_to"] = json!(99);
+        });
+
+        assert_finish_load_rejects("note edited before creation", |value| {
+            value["notes"][0]["edited_at"] = json!("2026-11-24T09:00:00Z");
+        });
+    }
+
+    #[test]
+    fn finish_load_rejects_archived_user_linked_to_student_from_json() {
+        assert_finish_load_rejects("archived user linked to student", |value| {
+            value["users"][0]["is_archived"] = json!(true);
+        });
+    }
+
+    #[test]
+    fn finish_load_rejects_invalid_current_user_from_json() {
+        assert_finish_load_rejects("missing current user", |value| {
+            value["current_user"] = json!(99);
+        });
+
+        assert_finish_load_rejects("archived current user", |value| {
+            value["users"].as_array_mut().unwrap().push(json!({
+                "id": 2,
+                "full_name": "Пётр Петров",
+                "role": "Mentor",
+                "email": null,
+                "phone": null,
+                "is_archived": true
+            }));
+            value["current_user"] = json!(2);
+        });
+
+        assert_finish_load_rejects("student as current user", |value| {
+            value["current_user"] = json!(1);
+            value["users"][0]["role"] = json!("Student");
+        });
+    }
+
+    #[test]
+    fn finish_load_rejects_current_user_with_ineligible_role() {
+        let policy_error = tr("Нужен ментор или администратор как автор заметок");
+
+        for role in ["Supervisor", "Student"] {
+            let result = finish_load_fixture(|value| {
+                value["current_user"] = json!(1);
+                value["users"][0]["role"] = json!(role);
+            });
+            assert_eq!(result.unwrap_err(), policy_error, "{role}");
+        }
+    }
+
+    #[test]
+    fn finish_load_rejects_invalid_assignment_state_from_json() {
+        assert_finish_load_rejects("seated archived student", |value| {
+            value["students"][0]["is_archived"] = json!(true);
+        });
+
+        assert_finish_load_rejects("occupied archived computer", |value| {
+            value["computers"][0]["is_archived"] = json!(true);
+        });
+
+        for availability in ["Offline", "Maintenance"] {
+            assert_finish_load_rejects("occupied unavailable computer", |value| {
+                value["computers"][0]["availability"] = json!(availability);
+            });
+        }
+
+        assert_finish_load_rejects("student seated on two computers", |value| {
+            let mut second = value["computers"][0].clone();
+            second["id"] = json!(6);
+            second["name"] = json!("PC-06");
+            value["computers"].as_array_mut().unwrap().push(second);
+        });
+
+        assert_finish_load_rejects("student seated twice on one computer", |value| {
+            value["computers"][0]["current_students"] = json!([10, 10]);
+        });
+
+        assert_finish_load_rejects("seated student has wrong status", |value| {
+            value["students"][0]["presence_status"] = json!("Absent");
+        });
+
+        assert_finish_load_rejects("computer references missing student", |value| {
+            value["computers"][0]["current_students"] = json!([99]);
+            value["students"][0]["presence_status"] = json!("Absent");
+        });
+
+        assert_finish_load_rejects("student at computer without seat", |value| {
+            value["computers"][0]["current_students"] = json!([]);
+        });
+    }
+
+    #[test]
+    fn finish_load_rejects_invalid_queue_state_from_json() {
+        assert_finish_load_rejects("queued archived student", |value| {
+            value["computers"][0]["current_students"] = json!([]);
+            value["students"][0]["presence_status"] = json!("Waiting");
+            value["students"][0]["is_archived"] = json!(true);
+            value["queue"] = json!([10]);
+        });
+
+        assert_finish_load_rejects("queued missing student", |value| {
+            value["computers"][0]["current_students"] = json!([]);
+            value["students"][0]["presence_status"] = json!("Absent");
+            value["queue"] = json!([99]);
+        });
+
+        assert_finish_load_rejects("queued student not Waiting", |value| {
+            value["computers"][0]["current_students"] = json!([]);
+            value["students"][0]["presence_status"] = json!("Absent");
+            value["queue"] = json!([10]);
+        });
+
+        assert_finish_load_rejects("Waiting student not queued", |value| {
+            value["computers"][0]["current_students"] = json!([]);
+            value["students"][0]["presence_status"] = json!("Waiting");
+            value["queue"] = json!([]);
+        });
+
+        assert_finish_load_rejects("duplicate queued student", |value| {
+            value["computers"][0]["current_students"] = json!([]);
+            value["students"][0]["presence_status"] = json!("Waiting");
+            value["queue"] = json!([10, 10]);
+        });
+    }
+
+    #[test]
+    fn finish_load_accepts_valid_serialized_data() {
+        assert_finish_load_accepts("valid sample data", |_| {});
+
+        assert_finish_load_accepts("valid optional fields", |value| {
+            value["current_user"] = json!(1);
+            value["users"][0]["phone"] = json!("+7 (999) 000-00-00");
+            value["students"][0]["repositories"] = json!([
+                "http://example.com/a",
+                "https://example.com/b",
+                "ssh://git@example.com/c.git",
+                "git://example.com/d.git"
+            ]);
+            value["computers"][0]["description"] = json!(format!(" {} ", "x".repeat(MAX_TEXT_LEN)));
+            value["computers"][0]["inventory_code"] = json!("y".repeat(MAX_TEXT_LEN));
+            value["computers"][0]["mac"] = json!("AA:BB:CC:DD:EE:FF");
+            value["computers"][0]["ip"] = json!("2001:db8::1");
+            let created_at = value["notes"][0]["created_at"].clone();
+            value["notes"][0]["edited_at"] = created_at;
+        });
+    }
+
+    #[test]
+    fn finish_load_accepts_field_boundaries_from_json() {
+        assert_finish_load_accepts("maximum field sizes", |value| {
+            let email = format!("{}@a.b", "x".repeat(250));
+            assert_eq!(email.chars().count(), 254);
+            value["users"][0]["email"] = json!(email);
+            value["users"][0]["phone"] = json!("1".repeat(32));
+
+            let prefix = "https://example.com/";
+            let long_repository = format!("{prefix}{}", "a".repeat(2048 - prefix.len()));
+            assert_eq!(long_repository.chars().count(), 2048);
+
+            let mut repositories: Vec<String> = (0..19)
+                .map(|index| format!("https://example.com/{index}"))
+                .collect();
+            repositories.push(long_repository);
+            assert_eq!(repositories.len(), 20);
+            value["students"][0]["repositories"] = json!(repositories);
+
+            value["computers"][0]["description"] = json!("x".repeat(MAX_TEXT_LEN));
+            value["computers"][0]["inventory_code"] = json!("y".repeat(MAX_TEXT_LEN));
+            value["computers"][0]["mac"] = json!("00:11:22:33:44:55");
+            value["computers"][0]["ip"] = json!("192.168.1.10");
+
+            value["notes"][0]["message"] = json!("m".repeat(MAX_MESSAGE_LEN));
+            let created_at = value["notes"][0]["created_at"].clone();
+            value["notes"][0]["edited_at"] = created_at;
+        });
+    }
+
+    #[test]
+    fn finish_load_accepts_legacy_defaults_and_rejects_newer_schema() {
+        let legacy: AppData = serde_json::from_str("{\"users\": []}").unwrap();
+        let legacy = legacy.finish_load().unwrap();
+
+        assert_eq!(legacy.schema_version, 1);
+        assert_eq!(legacy.roster.next_user_id, 0);
+
+        assert_finish_load_rejects("newer schema version", |value| {
+            value["schema_version"] = json!(2);
+        });
+    }
+
+    #[test]
+    fn finish_load_accepts_archived_and_unarchived_entities() {
+        let mut data = sample_data();
+
+        data.unassign(StudentId::new(10), now()).unwrap();
+        data.dequeue(StudentId::new(10)).unwrap();
+        data.archive_student(StudentId::new(10)).unwrap();
+        data.archive_computer(ComputerId::new(5)).unwrap();
+
+        let json = serde_json::to_string(&data).unwrap();
+        let loaded: AppData = serde_json::from_str(&json).unwrap();
+        let loaded = loaded.finish_load().unwrap();
+
+        assert!(loaded.roster.students[0].is_archived());
+        assert!(loaded.lab.computers[0].is_archived());
+
+        data.set_computer_availability(ComputerId::new(5), ComputerAvailability::Offline, later())
+            .unwrap();
+
+        let json = serde_json::to_string(&data).unwrap();
+        let loaded: AppData = serde_json::from_str::<AppData>(&json)
+            .unwrap()
+            .finish_load()
+            .unwrap();
+
+        assert_eq!(
+            loaded.lab.computers[0].availability(),
+            ComputerAvailability::Offline
         );
     }
 }

@@ -3,7 +3,20 @@ use std::collections::HashSet;
 use super::ComputerId;
 use serde::{Deserialize, Serialize};
 
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
+
+pub const MAX_GRID_DIMENSION: u64 = 64;
+
+fn validate_grid_coordinates(grid_x: u64, grid_y: u64) -> Result<(), String> {
+    if grid_x < MAX_GRID_DIMENSION && grid_y < MAX_GRID_DIMENSION {
+        return Ok(());
+    }
+
+    Err(trf(
+        "Координаты клетки раскладки вне карты {0}×{0}",
+        &[&MAX_GRID_DIMENSION.to_string()],
+    ))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ComputerPosition {
@@ -19,6 +32,10 @@ impl ComputerPosition {
             grid_x,
             grid_y,
         }
+    }
+
+    pub fn validate_bounds(&self) -> Result<(), String> {
+        validate_grid_coordinates(self.grid_x, self.grid_y)
     }
 }
 
@@ -45,6 +62,8 @@ impl RoomLayout {
         let mut added = Vec::new();
 
         for position in positions {
+            position.validate_bounds()?;
+
             if !ids.insert(position.computer_id) {
                 return Err(tr("Расположение этого компьютера уже существует").to_owned());
             }
@@ -71,6 +90,8 @@ impl RoomLayout {
             .iter()
             .position(|position| position.computer_id == computer_id)
             .ok_or(tr("Расположение этого компьютера не найдено"))?;
+
+        validate_grid_coordinates(grid_x, grid_y)?;
 
         if self.positions[index].grid_x == grid_x && self.positions[index].grid_y == grid_y {
             return Ok(());
@@ -234,5 +255,48 @@ mod tests {
 
         assert!(layout.move_position(ComputerId(1), 50, 20).is_ok());
         assert_eq!(layout.positions[0], create_position(1, 50, 20));
+    }
+
+    #[test]
+    fn room_layout_accepts_coordinates_at_bound() {
+        let mut layout = RoomLayout::default();
+        let max = MAX_GRID_DIMENSION - 1;
+
+        assert!(layout.add_position(create_position(1, max, max)).is_ok());
+        assert!(layout.move_position(ComputerId(1), max, 0).is_ok());
+        assert_eq!(layout.positions, vec![create_position(1, max, 0)]);
+    }
+
+    #[test]
+    fn room_layout_rejects_coordinates_past_bound() {
+        let mut layout = RoomLayout::default();
+        layout.add_position(create_position(1, 0, 0)).unwrap();
+
+        assert!(
+            layout
+                .add_position(create_position(2, MAX_GRID_DIMENSION, 0))
+                .is_err()
+        );
+        assert!(
+            layout
+                .move_position(ComputerId(1), 0, MAX_GRID_DIMENSION)
+                .is_err()
+        );
+        assert_eq!(layout.positions, vec![create_position(1, 0, 0)]);
+    }
+
+    #[test]
+    fn room_layout_rejects_u64_max_without_overflow() {
+        let mut layout = RoomLayout::default();
+        layout.add_position(create_position(1, 0, 0)).unwrap();
+
+        assert!(
+            layout
+                .add_position(create_position(2, u64::MAX, u64::MAX))
+                .is_err()
+        );
+        assert!(layout.move_position(ComputerId(1), u64::MAX, 0).is_err());
+        assert!(layout.move_position(ComputerId(1), 0, u64::MAX).is_err());
+        assert_eq!(layout.positions, vec![create_position(1, 0, 0)]);
     }
 }

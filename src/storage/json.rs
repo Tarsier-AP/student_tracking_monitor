@@ -75,6 +75,30 @@ fn replace_file(temp: &Path, destination: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+pub fn sync_dir(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        match fs::File::open(path).and_then(|dir| dir.sync_all()) {
+            Ok(()) => Ok(()),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::InvalidInput | std::io::ErrorKind::Unsupported
+                ) || matches!(error.raw_os_error(), Some(9) | Some(21)) =>
+            {
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+
 pub fn load_json_or_default<T: DeserializeOwned + Default>(
     path: &Path,
 ) -> Result<T, Box<dyn std::error::Error>> {

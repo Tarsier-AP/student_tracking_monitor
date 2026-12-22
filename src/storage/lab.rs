@@ -2,14 +2,14 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::i18n::{tr, trf};
+use crate::i18n::tr;
 use crate::logic::layout;
+use crate::models::error::DomainError;
 use crate::models::{
     Computer, ComputerAvailability, ComputerDetails, ComputerId, ComputerPosition, RoomLayout,
     StudentId,
 };
 
-/// Компьютеры и их раскладка вместе со счётчиком id.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Lab {
@@ -21,15 +21,25 @@ pub struct Lab {
 impl Lab {
     // MARK: ID-counter
 
-    pub fn new_computer_id(&mut self) -> ComputerId {
-        self.next_computer_id = self.next_computer_id.max(
-            self.computers
-                .iter()
-                .map(|computer| computer.id.0)
-                .max()
-                .unwrap_or(0),
-        ) + 1;
-        ComputerId(self.next_computer_id)
+    fn next_computer_id_value(&self) -> Result<u64, DomainError> {
+        let max = self
+            .computers
+            .iter()
+            .map(|computer| computer.id.0)
+            .max()
+            .unwrap_or(0);
+
+        self.next_computer_id
+            .max(max)
+            .checked_add(1)
+            .ok_or(DomainError::IdExhausted)
+    }
+
+    #[cfg(test)]
+    pub fn new_computer_id(&mut self) -> Result<ComputerId, DomainError> {
+        let id = self.next_computer_id_value()?;
+        self.next_computer_id = id;
+        Ok(ComputerId(id))
     }
 
     // MARK: Validation
@@ -49,25 +59,15 @@ impl Lab {
         }
 
         for computer in &self.computers {
-            if computer.max_student() == 0 {
-                #[rustfmt::skip]
-                return Err(trf("У компьютера {0} нулевая вместимость", &[
-                    &computer.id.0.to_string(),
-                ]));
-            }
-
-            if computer.students().len() > computer.max_student() {
-                #[rustfmt::skip]
-                return Err(trf("У компьютера {0} мест меньше, чем студентов", &[
-                    &computer.id.0.to_string(),
-                ]));
-            }
+            computer.validate()?;
         }
 
         let mut placed = HashSet::new();
         let mut cells = HashSet::new();
 
         for position in &self.room_layout.positions {
+            position.validate_bounds()?;
+
             if !computer_ids.contains(&position.computer_id) {
                 return Err(tr("Раскладка ссылается на неизвестный компьютер").to_owned());
             }
@@ -112,6 +112,10 @@ impl Lab {
     // MARK: Layout
 
     pub fn normalize_layout(&mut self) -> Result<bool, String> {
+        for position in &self.room_layout.positions {
+            position.validate_bounds()?;
+        }
+
         let placed: HashSet<ComputerId> = self
             .room_layout
             .positions
@@ -127,7 +131,9 @@ impl Lab {
                 continue;
             }
 
-            let (grid_x, grid_y) = cursor.next_free();
+            let Some((grid_x, grid_y)) = cursor.next_free() else {
+                return Err(tr("На карте нет свободных клеток").to_owned());
+            };
             missing.push(ComputerPosition::new(computer.id, grid_x, grid_y));
         }
 
@@ -161,13 +167,19 @@ impl Lab {
             seats,
         )?;
 
-        let id = self.new_computer_id();
+        let (grid_x, grid_y) = layout::next_free_position(&self.room_layout)
+            .ok_or_else(|| tr("На карте нет свободных клеток").to_owned())?;
+
+        let id = ComputerId(
+            self.next_computer_id_value()
+                .map_err(DomainError::message)?,
+        );
         computer.id = id;
 
-        let (grid_x, grid_y) = layout::next_free_position(&self.room_layout);
         self.room_layout
             .add_position(ComputerPosition::new(id, grid_x, grid_y))?;
         self.computers.push(computer);
+        self.next_computer_id = id.0;
 
         Ok(id)
     }
@@ -248,6 +260,7 @@ impl Lab {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::MAX_GRID_DIMENSION;
 
     #[test]
     fn add_computer_numbers_ids_and_places_each_one() {
@@ -316,6 +329,135 @@ mod tests {
 
         lab.delete_computer(id).unwrap();
 
+        assert!(lab.computers.is_empty());
+        assert!(lab.room_layout.positions.is_empty());
+    }
+
+    #[test]
+    fn validate_accepts_coordinates_at_bound() {
+        let mut lab = Lab::default();
+        let id = lab.add_computer("PC-01".into(), "101".into(), 2).unwrap();
+        let max = MAX_GRID_DIMENSION - 1;
+
+        lab.move_position(id, max, max).unwrap();
+
+        assert!(lab.validate().is_ok());
+    }
+
+    #[test]
+    fn validate_rejects_coordinates_past_bound() {
+        let mut lab = Lab::default();
+        let id = lab.add_computer("PC-01".into(), "101".into(), 2).unwrap();
+        lab.room_layout.positions[0] = ComputerPosition::new(id, MAX_GRID_DIMENSION, 0);
+
+        let error = lab.validate().unwrap_err();
+
+        assert!(error.contains(&MAX_GRID_DIMENSION.to_string()));
+    }
+
+    #[test]
+    fn normalize_layout_rejects_out_of_bounds_position() {
+        let mut lab = Lab::default();
+        let id = lab.add_computer("PC-01".into(), "101".into(), 2).unwrap();
+        let position = ComputerPosition::new(id, MAX_GRID_DIMENSION, 0);
+        lab.room_layout.positions[0] = position;
+
+        assert!(lab.normalize_layout().is_err());
+        assert_eq!(lab.room_layout.positions, vec![position]);
+    }
+
+    #[test]
+    fn add_computer_fails_when_auto_placement_is_full() {
+        let mut lab = Lab::default();
+
+        for grid_y in 0..MAX_GRID_DIMENSION {
+            for grid_x in 0..layout::GRID_SIZE {
+                let id = ComputerId(grid_y * layout::GRID_SIZE + grid_x + 1);
+                lab.room_layout
+                    .add_position(ComputerPosition::new(id, grid_x, grid_y))
+                    .unwrap();
+            }
+        }
+
+        let count = lab.room_layout.positions.len();
+        let result = lab.add_computer("PC-full".into(), "101".into(), 2);
+
+        assert!(result.is_err());
+        assert!(lab.computers.is_empty());
+        assert_eq!(lab.next_computer_id, 0);
+        assert_eq!(lab.room_layout.positions.len(), count);
+    }
+
+    #[test]
+    fn new_computer_id_uses_counter_when_it_is_ahead() {
+        let mut lab = Lab {
+            next_computer_id: 5,
+            ..Lab::default()
+        };
+
+        assert_eq!(lab.new_computer_id().unwrap(), ComputerId(6));
+        assert_eq!(lab.next_computer_id, 6);
+    }
+
+    #[test]
+    fn new_computer_id_uses_existing_max_when_it_is_ahead() {
+        let mut lab = Lab::default();
+        lab.computers.push(
+            Computer::new(
+                ComputerId(10),
+                String::from("PC-10"),
+                String::from("101"),
+                2,
+            )
+            .unwrap(),
+        );
+
+        assert_eq!(lab.new_computer_id().unwrap(), ComputerId(11));
+        assert_eq!(lab.next_computer_id, 11);
+    }
+
+    #[test]
+    fn new_computer_id_fails_at_u64_max_without_mutation() {
+        let mut lab = Lab {
+            next_computer_id: u64::MAX,
+            ..Lab::default()
+        };
+
+        assert_eq!(lab.new_computer_id(), Err(DomainError::IdExhausted));
+        assert_eq!(lab.next_computer_id, u64::MAX);
+        assert!(lab.computers.is_empty());
+    }
+
+    #[test]
+    fn new_computer_id_fails_when_existing_id_is_u64_max() {
+        let mut lab = Lab::default();
+        lab.computers.push(
+            Computer::new(
+                ComputerId(u64::MAX),
+                String::from("PC-max"),
+                String::from("101"),
+                2,
+            )
+            .unwrap(),
+        );
+
+        assert_eq!(lab.new_computer_id(), Err(DomainError::IdExhausted));
+        assert_eq!(lab.next_computer_id, 0);
+        assert_eq!(lab.computers.len(), 1);
+    }
+
+    #[test]
+    fn add_computer_fails_at_u64_max_without_mutation() {
+        let mut lab = Lab {
+            next_computer_id: u64::MAX,
+            ..Lab::default()
+        };
+
+        assert!(
+            lab.add_computer(String::from("PC-01"), String::from("101"), 2)
+                .is_err()
+        );
+        assert_eq!(lab.next_computer_id, u64::MAX);
         assert!(lab.computers.is_empty());
         assert!(lab.room_layout.positions.is_empty());
     }

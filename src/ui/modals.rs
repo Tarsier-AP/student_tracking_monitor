@@ -5,7 +5,7 @@ use eframe::egui::{self, RichText};
 use super::role_label;
 use super::theme::palette;
 use super::widgets::{self, ButtonKind};
-use super::{ClassroomManager, CreateForm, DeleteTarget};
+use super::{ClassroomManager, ClosePromptAction, CreateForm, DeleteTarget};
 use crate::i18n::{tr, trf};
 use crate::models::student::TaskStatus;
 use crate::models::{ComputerDetails, Role, StudentDetails};
@@ -394,6 +394,57 @@ impl ClassroomManager {
         }
     }
 
+    pub(super) fn close_confirm_modal(&mut self, ctx: &egui::Context) {
+        let palette = palette(ctx);
+        let error = self
+            .close_prompt
+            .as_ref()
+            .and_then(|prompt| prompt.error.clone());
+        let mut action = None;
+
+        let (_, should_close) = widgets::modal(ctx, "close_confirm", 460.0, |ui| {
+            widgets::modal_title(ui, tr("Изменения не сохранены на диск"));
+            ui.add_space(10.0);
+            ui.label(
+                RichText::new(tr("Закрыть приложение без сохранения?"))
+                    .size(13.0)
+                    .color(palette.secondary),
+            );
+
+            if let Some(error) = &error {
+                ui.add_space(8.0);
+                ui.label(RichText::new(error).size(12.0).color(palette.red));
+            }
+
+            ui.add_space(16.0);
+            ui.horizontal(|ui| {
+                if widgets::button(ui, tr("Отмена"), ButtonKind::Quiet, true).clicked() {
+                    action = Some(ClosePromptAction::Cancel);
+                }
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if widgets::button(ui, tr("Повторить сохранение"), ButtonKind::Primary, true)
+                        .clicked()
+                    {
+                        action = Some(ClosePromptAction::Retry);
+                    }
+                    if widgets::button(ui, tr("Закрыть без сохранения"), ButtonKind::Danger, true)
+                        .clicked()
+                    {
+                        action = Some(ClosePromptAction::Discard);
+                    }
+                });
+            });
+        });
+
+        let action = if should_close {
+            Some(ClosePromptAction::Cancel)
+        } else {
+            action
+        };
+        self.apply_close_prompt_action(ctx, action);
+    }
+
     pub(super) fn draw_modals(&mut self, ctx: &egui::Context) {
         match self.forms.create_form {
             Some(CreateForm::Student) => self.create_student_modal(ctx),
@@ -420,6 +471,10 @@ impl ClassroomManager {
 
         if self.forms.settings.is_some() {
             self.settings_modal(ctx);
+        }
+
+        if self.close_prompt.is_some() {
+            self.close_confirm_modal(ctx);
         }
     }
 }
