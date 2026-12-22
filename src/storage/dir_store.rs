@@ -2,6 +2,7 @@ use std::fs;
 use std::hash::{DefaultHasher, Hasher};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,7 @@ const LEGACY_FILE: &str = "classroom.json";
 const GENERATIONS_DIR: &str = "generations";
 const MANIFEST_FILE: &str = "current.json";
 const MAX_GENERATION_ATTEMPTS: u64 = 1000;
+static BACKUP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Serialize, Deserialize)]
 struct Manifest {
@@ -129,12 +131,15 @@ fn join(parts: Parts) -> AppData {
 enum FailPoint {
     AfterFile(&'static str),
     BeforeCommit,
+    BackupCreate,
+    BackupCopy(&'static str),
 }
 
 pub struct JsonDirStore {
     dir: PathBuf,
     written: Option<[u64; 4]>,
     notice: Option<String>,
+    backup_warning: Option<String>,
     backed_up: bool,
     #[cfg(test)]
     fail_at: Option<FailPoint>,
@@ -146,6 +151,7 @@ impl JsonDirStore {
             dir: dir.into(),
             written: None,
             notice: None,
+            backup_warning: None,
             backed_up: false,
             #[cfg(test)]
             fail_at: None,
@@ -361,44 +367,113 @@ impl JsonDirStore {
             return;
         }
 
-        self.backed_up = true;
-
-        let _ = self.backup(source);
+        match self.backup(source) {
+            Ok(()) => {
+                self.backed_up = true;
+                self.backup_warning = None;
+            }
+            Err(error) => {
+                self.backup_warning = Some(trf(
+                    "Не удалось создать резервную копию в {0}: {1}. Основные данные загружены; повторная попытка будет выполнена при следующем запуске.",
+                    &[
+                        &self.dir.join(BACKUP_DIR).display().to_string(),
+                        &error.to_string(),
+                    ],
+                ));
+            }
+        }
     }
 
     fn backup(&self, source: &Path) -> std::io::Result<()> {
         let root = self.dir.join(BACKUP_DIR);
-        let stamp = jiff::Timestamp::now().strftime("%Y%m%d-%H%M%S").to_string();
-        let target = root.join(&stamp);
+        fs::create_dir_all(&root)?;
 
-        fs::create_dir_all(&target)?;
-
-        for name in FILE_NAMES {
-            fs::copy(source.join(name), target.join(name))?;
+        #[cfg(test)]
+        if self.fail_at == Some(FailPoint::BackupCreate) {
+            return Err(std::io::Error::other(
+                "сбой создания резервной копии (тест)",
+            ));
         }
 
-        self.prune_backups(&root)
+        let name = backup_name();
+        let target = root.join(&name);
+        let staging = self.dir.join(format!(".backup-{name}.tmp"));
+        let mut staging_created = false;
+
+        let result = (|| {
+            fs::create_dir(&staging)?;
+            staging_created = true;
+
+            for file in FILE_NAMES {
+                fs::copy(source.join(file), staging.join(file))?;
+
+                #[cfg(test)]
+                if self.fail_at == Some(FailPoint::BackupCopy(file)) {
+                    return Err(std::io::Error::other(
+                        "сбой копирования резервной копии (тест)",
+                    ));
+                }
+            }
+
+            fs::rename(&staging, &target)?;
+
+            Ok::<(), std::io::Error>(())
+        })();
+
+        if let Err(error) = result {
+            if staging_created {
+                let _ = fs::remove_dir_all(&staging);
+            }
+
+            return Err(error);
+        }
+
+        let _ = self.prune_backups(&root, &name);
+
+        Ok(())
     }
 
-    fn prune_backups(&self, root: &Path) -> std::io::Result<()> {
+    fn prune_backups(&self, root: &Path, protected: &str) -> std::io::Result<()> {
         let mut names = Vec::new();
 
         for entry in fs::read_dir(root)? {
             let entry = entry?;
 
-            if entry.file_type()?.is_dir()
-                && let Ok(name) = entry.file_name().into_string()
-            {
-                names.push(name);
+            if !entry.file_type()?.is_dir() {
+                continue;
             }
+
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+
+            let path = entry.path();
+
+            if name != protected && !is_complete_backup(&path) {
+                let _ = fs::remove_dir_all(&path);
+                continue;
+            }
+
+            names.push(name);
         }
 
         names.sort();
 
         let excess = names.len().saturating_sub(MAX_BACKUPS);
+        let mut removed = 0;
 
-        for name in names.into_iter().take(excess) {
-            let _ = fs::remove_dir_all(root.join(name));
+        for name in names {
+            if removed >= excess {
+                break;
+            }
+
+            if name == protected {
+                continue;
+            }
+
+            if fs::remove_dir_all(root.join(name)).is_ok() {
+                removed += 1;
+            }
         }
 
         Ok(())
@@ -537,7 +612,12 @@ impl ClassroomStore for JsonDirStore {
     }
 
     fn take_notice(&mut self) -> Option<String> {
-        self.notice.take()
+        match (self.notice.take(), self.backup_warning.take()) {
+            (Some(notice), Some(warning)) => Some(format!("{notice} {warning}")),
+            (Some(notice), None) => Some(notice),
+            (None, Some(warning)) => Some(warning),
+            (None, None) => None,
+        }
     }
 }
 
@@ -576,6 +656,19 @@ fn fingerprint(bytes: &[u8]) -> u64 {
 
 fn generation_name(generation: u64) -> String {
     format!("{generation:020}")
+}
+
+fn backup_name() -> String {
+    let now = jiff::Timestamp::now();
+    let stamp = now.strftime("%Y%m%d-%H%M%S").to_string();
+    let nanos = now.subsec_nanosecond();
+    let sequence = BACKUP_COUNTER.fetch_add(1, AtomicOrdering::Relaxed);
+
+    format!("{stamp}-{nanos:09}-{:x}-{sequence:04x}", std::process::id())
+}
+
+fn is_complete_backup(dir: &Path) -> bool {
+    FILE_NAMES.iter().all(|name| dir.join(name).is_file())
 }
 
 fn migrated_path(legacy: &Path) -> PathBuf {
@@ -690,6 +783,41 @@ mod tests {
         for (name, bytes) in files {
             fs::write(dir.join(name), bytes).unwrap();
         }
+    }
+
+    fn backup_names(dir: &Path) -> Vec<String> {
+        let Ok(entries) = fs::read_dir(dir.join(BACKUP_DIR)) else {
+            return Vec::new();
+        };
+
+        let mut names: Vec<String> = entries
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .collect();
+
+        names.sort();
+        names
+    }
+
+    fn staging_names(dir: &Path) -> Vec<String> {
+        fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| name.starts_with(".backup-"))
+            .collect()
+    }
+
+    fn write_backup(root: &Path, name: &str, source: &Path) -> PathBuf {
+        let target = root.join(name);
+        fs::create_dir_all(&target).unwrap();
+
+        for file in FILE_NAMES {
+            fs::copy(source.join(file), target.join(file)).unwrap();
+        }
+
+        target
     }
 
     #[test]
@@ -1100,24 +1228,303 @@ mod tests {
 
         store.save(&sample()).unwrap();
 
+        let active = active_generation(dir.path());
         let root = dir.path().join("backup");
 
         for index in 1..=6 {
-            fs::create_dir_all(root.join(format!("2000010{index}-000000"))).unwrap();
+            write_backup(&root, &format!("2000010{index}-000000"), &active);
         }
 
         store.load().unwrap();
 
-        let mut names: Vec<String> = fs::read_dir(&root)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .collect();
-
-        names.sort();
+        let names = backup_names(dir.path());
 
         assert_eq!(names.len(), 5);
         assert!(!names.contains(&String::from("20000101-000000")));
         assert!(!names.contains(&String::from("20000102-000000")));
+    }
+
+    #[test]
+    fn successful_backup_copies_complete_snapshot() {
+        let dir = TempDir::new("backup_complete");
+        let original = sample();
+        let mut store = JsonDirStore::new(dir.path());
+
+        store.save(&original).unwrap();
+
+        let mut reopened = JsonDirStore::new(dir.path());
+        assert_same(&reopened.load().unwrap(), &original);
+
+        let active = active_generation(dir.path());
+        let names = backup_names(dir.path());
+
+        assert_eq!(names.len(), 1);
+
+        let backup = dir.path().join(BACKUP_DIR).join(&names[0]);
+
+        assert!(is_complete_backup(&backup));
+        assert!(staging_names(dir.path()).is_empty());
+
+        for name in FILE_NAMES {
+            assert_eq!(
+                fs::read(backup.join(name)).unwrap(),
+                fs::read(active.join(name)).unwrap(),
+                "{name} was not copied"
+            );
+        }
+
+        assert!(reopened.backed_up);
+        assert!(reopened.take_notice().is_none());
+    }
+
+    #[test]
+    fn backup_failure_is_surfaced_and_does_not_mark_complete() {
+        for fail_point in [FailPoint::BackupCreate, FailPoint::BackupCopy(LAB_FILE)] {
+            let dir = TempDir::new("backup_fail");
+            let original = sample();
+            let mut store = JsonDirStore::new(dir.path());
+
+            store.save(&original).unwrap();
+
+            let mut failing = JsonDirStore::new(dir.path());
+            failing.fail_at = Some(fail_point);
+
+            let loaded = failing.load().unwrap();
+
+            assert_same(&loaded, &original);
+            assert!(!failing.backed_up);
+
+            let notice = failing
+                .take_notice()
+                .expect("backup failure must be reported");
+            assert!(notice.contains("(тест)"), "{notice}");
+
+            assert!(backup_names(dir.path()).is_empty());
+            assert!(staging_names(dir.path()).is_empty());
+        }
+    }
+
+    #[test]
+    fn failed_backup_warns_without_read_only_session() {
+        let dir = TempDir::new("backup_fail_session");
+        let original = sample();
+        let mut store = JsonDirStore::new(dir.path());
+
+        store.save(&original).unwrap();
+
+        let mut failing = JsonDirStore::new(dir.path());
+        failing.fail_at = Some(FailPoint::BackupCopy(NOTES_FILE));
+
+        let mut session = Session::open(Box::new(failing));
+
+        assert!(session.read_only().is_none());
+        assert_same(session.data(), &original);
+        assert!(session.take_notice().is_some());
+    }
+
+    #[test]
+    fn blocked_backup_path_is_surfaced_and_retryable() {
+        let dir = TempDir::new("backup_blocked");
+        let original = sample();
+        let mut store = JsonDirStore::new(dir.path());
+
+        store.save(&original).unwrap();
+
+        let root = dir.path().join(BACKUP_DIR);
+        fs::write(&root, b"block").unwrap();
+
+        let mut failing = JsonDirStore::new(dir.path());
+        let loaded = failing.load().unwrap();
+
+        assert_same(&loaded, &original);
+        assert!(!failing.backed_up);
+        assert!(failing.take_notice().is_some());
+        assert!(staging_names(dir.path()).is_empty());
+
+        fs::remove_file(&root).unwrap();
+        failing.load().unwrap();
+
+        assert!(failing.backed_up);
+
+        let names = backup_names(dir.path());
+        assert_eq!(names.len(), 1);
+        assert!(is_complete_backup(&root.join(&names[0])));
+    }
+
+    #[test]
+    fn backup_retry_succeeds_after_failure_removed() {
+        let dir = TempDir::new("backup_retry");
+        let original = sample();
+        let mut store = JsonDirStore::new(dir.path());
+
+        store.save(&original).unwrap();
+
+        let mut failing = JsonDirStore::new(dir.path());
+        failing.fail_at = Some(FailPoint::BackupCopy(LAB_FILE));
+        failing.load().unwrap();
+
+        assert!(!failing.backed_up);
+        assert!(backup_names(dir.path()).is_empty());
+        assert!(staging_names(dir.path()).is_empty());
+        assert!(failing.take_notice().is_some());
+
+        failing.fail_at = None;
+        failing.load().unwrap();
+
+        assert!(failing.backed_up);
+        assert!(failing.take_notice().is_none());
+
+        let names = backup_names(dir.path());
+        assert_eq!(names.len(), 1);
+        assert!(is_complete_backup(
+            &dir.path().join(BACKUP_DIR).join(&names[0])
+        ));
+
+        failing.load().unwrap();
+        assert_eq!(
+            backup_names(dir.path()).len(),
+            1,
+            "successful backup should not be repeated"
+        );
+    }
+
+    #[test]
+    fn incomplete_backups_are_not_counted_or_kept_as_valid() {
+        let dir = TempDir::new("backup_incomplete");
+        let original = sample();
+        let mut store = JsonDirStore::new(dir.path());
+
+        store.save(&original).unwrap();
+
+        let active = active_generation(dir.path());
+        let root = dir.path().join(BACKUP_DIR);
+        fs::create_dir_all(&root).unwrap();
+
+        let old_valid = write_backup(&root, "20000101-000000", &active);
+
+        for index in 2..=6 {
+            let incomplete = root.join(format!("2000010{index}-000000"));
+            fs::create_dir_all(&incomplete).unwrap();
+            fs::copy(active.join(PEOPLE_FILE), incomplete.join(PEOPLE_FILE)).unwrap();
+        }
+
+        let mut reopened = JsonDirStore::new(dir.path());
+        reopened.load().unwrap();
+
+        assert!(
+            is_complete_backup(&old_valid),
+            "pruning must not delete the only valid backup"
+        );
+
+        for index in 2..=6 {
+            let incomplete = root.join(format!("2000010{index}-000000"));
+            assert!(
+                !incomplete.exists(),
+                "incomplete backup {} was kept",
+                incomplete.display()
+            );
+        }
+
+        let names = backup_names(dir.path());
+        assert_eq!(names.len(), 2);
+        assert!(
+            names
+                .iter()
+                .all(|name| is_complete_backup(&root.join(name)))
+        );
+    }
+
+    #[test]
+    fn pruning_keeps_new_backup_even_with_future_names() {
+        let dir = TempDir::new("backup_prune_protect");
+        let original = sample();
+        let mut store = JsonDirStore::new(dir.path());
+
+        store.save(&original).unwrap();
+
+        let active = active_generation(dir.path());
+        let root = dir.path().join(BACKUP_DIR);
+        fs::create_dir_all(&root).unwrap();
+
+        for index in 1..=MAX_BACKUPS {
+            write_backup(&root, &format!("2999010{index}-000000"), &active);
+        }
+
+        let before = backup_names(dir.path());
+        assert_eq!(before.len(), MAX_BACKUPS);
+
+        let mut reopened = JsonDirStore::new(dir.path());
+        reopened.load().unwrap();
+
+        let after = backup_names(dir.path());
+        assert_eq!(after.len(), MAX_BACKUPS);
+
+        let new_names: Vec<&String> = after.iter().filter(|name| !before.contains(name)).collect();
+        assert_eq!(new_names.len(), 1, "new backup must be present and kept");
+        assert!(is_complete_backup(&root.join(new_names[0])));
+
+        assert!(!after.contains(&String::from("29990101-000000")));
+        assert!(after.contains(&String::from("29990105-000000")));
+    }
+
+    #[test]
+    fn rapid_backups_use_distinct_directories() {
+        let dir = TempDir::new("backup_unique");
+        let original = sample();
+        let mut store = JsonDirStore::new(dir.path());
+
+        store.save(&original).unwrap();
+
+        let mut first = JsonDirStore::new(dir.path());
+        first.load().unwrap();
+
+        let mut second = JsonDirStore::new(dir.path());
+        second.load().unwrap();
+
+        let root = dir.path().join(BACKUP_DIR);
+        let names = backup_names(dir.path());
+
+        assert_eq!(names.len(), 2);
+        assert_ne!(names[0], names[1]);
+
+        for name in names {
+            assert!(is_complete_backup(&root.join(name)));
+        }
+    }
+
+    #[test]
+    fn failed_backup_does_not_prune_existing_backups() {
+        let dir = TempDir::new("backup_no_prune_on_fail");
+        let original = sample();
+        let mut store = JsonDirStore::new(dir.path());
+
+        store.save(&original).unwrap();
+
+        let active = active_generation(dir.path());
+        let root = dir.path().join(BACKUP_DIR);
+        fs::create_dir_all(&root).unwrap();
+
+        for index in 1..=MAX_BACKUPS + 1 {
+            write_backup(&root, &format!("2000010{index}-000000"), &active);
+        }
+
+        let before = backup_names(dir.path());
+        assert_eq!(before.len(), MAX_BACKUPS + 1);
+
+        let mut failing = JsonDirStore::new(dir.path());
+        failing.fail_at = Some(FailPoint::BackupCopy(PEOPLE_FILE));
+        failing.load().unwrap();
+
+        assert_eq!(
+            backup_names(dir.path()),
+            before,
+            "failed backup must not prune existing backups"
+        );
+
+        failing.fail_at = None;
+        failing.load().unwrap();
+
+        assert_eq!(backup_names(dir.path()).len(), MAX_BACKUPS);
     }
 
     #[test]

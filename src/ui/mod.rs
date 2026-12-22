@@ -214,6 +214,7 @@ impl ClassroomManager {
 
         if let Some(notice) = session.take_notice() {
             notifier.message = Some(notice);
+            notifier.is_error = true;
         }
 
         if let Some(warning) = &settings_warning {

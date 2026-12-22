@@ -281,6 +281,7 @@
   "Не удалось сериализовать {0}: {1}": "Failed to serialize {0}: {1}",
   "Не удалось создать {0}: {1}": "Failed to create {0}: {1}",
   "Не удалось сохранить {0}: {1}": "Failed to save {0}: {1}",
+  "Не удалось создать резервную копию в {0}: {1}. Основные данные загружены; повторная попытка будет выполнена при следующем запуске.": "Failed to create a backup in {0}: {1}. The main data was loaded; a retry will be attempted on the next launch.",
   "Поколение данных {0} не найдено": "Data generation {0} not found",
   "Файл {0} не найден": "File {0} not found",
   "Файл {0} повреждён: {1}": "File {0} is corrupted: {1}",
