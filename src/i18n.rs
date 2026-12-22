@@ -100,8 +100,8 @@ fn lookup(lang: Lang, key: &str) -> Option<&'static str> {
         .or_else(|| catalog.ru.get(key).copied())
 }
 
-pub fn tr(key: &str) -> &'static str {
-    lookup(language(), key).unwrap_or_else(|| Box::leak(key.to_owned().into_boxed_str()))
+pub fn tr(key: &str) -> &str {
+    lookup(language(), key).unwrap_or(key)
 }
 
 pub fn trf(key: &str, args: &[&str]) -> String {
@@ -298,5 +298,22 @@ mod tests {
         );
         assert_eq!(resolve_system_language(&[]), Lang::En);
         assert_eq!(resolve_system_language(&tags(&["ru-RU"])), Lang::Ru);
+    }
+
+    #[test]
+    fn known_key_resolves_to_a_catalog_entry() {
+        let key = "Главное";
+        let expected = lookup(language(), key).expect("key must be in the catalog");
+
+        assert!(std::ptr::eq(tr(key), expected));
+    }
+
+    #[test]
+    fn unknown_owned_key_is_borrowed_from_the_input() {
+        let key = String::from("missing.dynamic.key");
+        let translated = tr(&key);
+
+        assert_eq!(translated, key);
+        assert!(std::ptr::eq(translated, key.as_str()));
     }
 }
