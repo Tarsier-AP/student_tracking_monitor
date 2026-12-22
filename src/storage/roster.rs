@@ -111,9 +111,9 @@ impl Roster {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        let user_ids: HashSet<UserId> = self.users.iter().map(|user| user.id).collect();
+        let users: HashMap<UserId, &User> = self.users.iter().map(|user| (user.id, user)).collect();
 
-        if user_ids.len() != self.users.len() {
+        if users.len() != self.users.len() {
             return Err(tr("Пользователи с одинаковым id").to_owned());
         }
 
@@ -141,10 +141,17 @@ impl Roster {
         }
 
         for student in &self.students {
-            if !user_ids.contains(&student.user_id) {
+            let Some(user) = users.get(&student.user_id) else {
                 #[rustfmt::skip]
                 return Err(trf("У студента {0} нет пользователя", &[
                     &student.id.0.to_string(),
+                ]));
+            };
+
+            if user.is_archived() {
+                #[rustfmt::skip]
+                return Err(trf("Пользователь {0} в архиве, но связан со студентом", &[
+                    &student.user_id.0.to_string(),
                 ]));
             }
 
@@ -246,6 +253,28 @@ impl Roster {
     }
 
     // MARK: Archive
+
+    pub fn archive_user(&mut self, id: UserId) -> Result<(), String> {
+        let index = self.user_index(id).ok_or(tr("Пользователь не найден"))?;
+
+        if self.has_students_of(id) {
+            return Err(tr("Нельзя архивировать пользователя, связанного со студентом").into());
+        }
+
+        if self.users[index].role == Role::Student {
+            return Err(tr("Студента архивируйте через его профиль").into());
+        }
+
+        self.users[index].archive();
+        Ok(())
+    }
+
+    pub fn restore_user(&mut self, id: UserId) -> Result<(), String> {
+        let index = self.user_index(id).ok_or(tr("Пользователь не найден"))?;
+
+        self.users[index].restore();
+        Ok(())
+    }
 
     pub fn archive_student(&mut self, id: StudentId) -> Result<(), String> {
         let student = self.student_mut(id).ok_or(tr("Студент не найден"))?;
@@ -386,6 +415,73 @@ mod tests {
 
         assert!(roster.user(UserId(1)).is_none());
         assert!(roster.has_students_of(UserId(2)));
+    }
+
+    #[test]
+    fn archive_and_restore_user() {
+        let mut roster = make_roster();
+        let id = UserId(1);
+
+        roster.archive_user(id).unwrap();
+        assert!(roster.user(id).unwrap().is_archived());
+        roster.validate().unwrap();
+
+        roster.restore_user(id).unwrap();
+        assert!(!roster.user(id).unwrap().is_archived());
+        roster.validate().unwrap();
+    }
+
+    #[test]
+    fn archive_user_linked_to_student_fails_without_orphan() {
+        let mut roster = make_roster();
+        let student_user_id = roster.student(StudentId(1)).unwrap().user_id;
+
+        assert_eq!(
+            roster.archive_user(student_user_id).unwrap_err(),
+            tr("Нельзя архивировать пользователя, связанного со студентом")
+        );
+        assert!(roster.student(StudentId(1)).is_some());
+        assert!(roster.has_students_of(student_user_id));
+        assert!(!roster.user(student_user_id).unwrap().is_archived());
+    }
+
+    #[test]
+    fn archive_user_rejects_student_role_without_linked_student() {
+        let mut roster = make_roster();
+        let student_user_id = roster.student(StudentId(1)).unwrap().user_id;
+        roster
+            .students
+            .retain(|student| student.user_id != student_user_id);
+
+        assert_eq!(
+            roster.archive_user(student_user_id).unwrap_err(),
+            tr("Студента архивируйте через его профиль")
+        );
+        assert!(!roster.user(student_user_id).unwrap().is_archived());
+    }
+
+    #[test]
+    fn validate_rejects_archived_user_linked_to_student() {
+        let mut roster = make_roster();
+        let student_user_id = roster.student(StudentId(1)).unwrap().user_id;
+        let index = roster.user_index(student_user_id).unwrap();
+        roster.users[index].archive();
+
+        assert_eq!(
+            roster.validate().unwrap_err(),
+            trf(
+                "Пользователь {0} в архиве, но связан со студентом",
+                &[&student_user_id.0.to_string()]
+            )
+        );
+    }
+
+    #[test]
+    fn archive_and_restore_unknown_user_fail() {
+        let mut roster = make_roster();
+
+        assert!(roster.archive_user(UserId(99)).is_err());
+        assert!(roster.restore_user(UserId(99)).is_err());
     }
 
     #[test]

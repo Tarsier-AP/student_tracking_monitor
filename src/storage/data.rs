@@ -563,6 +563,20 @@ impl AppData {
 
     // MARK: Archive
 
+    pub fn archive_user(&mut self, id: UserId) -> Result<(), String> {
+        self.roster.archive_user(id)?;
+
+        if self.current_user == Some(id) {
+            self.current_user = None;
+        }
+
+        Ok(())
+    }
+
+    pub fn restore_user(&mut self, id: UserId) -> Result<(), String> {
+        self.roster.restore_user(id)
+    }
+
     pub fn archive_student(&mut self, id: StudentId) -> Result<(), String> {
         self.roster.archive_student(id)
     }
@@ -1449,6 +1463,121 @@ mod tests {
         assert!(data.restore_student(StudentId::new(99)).is_err());
         assert!(data.archive_computer(ComputerId::new(99)).is_err());
         assert!(data.restore_computer(ComputerId::new(99)).is_err());
+        assert!(data.archive_user(UserId::new(99)).is_err());
+        assert!(data.restore_user(UserId::new(99)).is_err());
+    }
+
+    #[test]
+    fn archive_and_restore_user_preserves_notes_and_clears_current_user() {
+        let mut data = sample_data();
+        let author = data.add_user("Пётр Петров".into(), Role::Mentor).unwrap();
+
+        data.set_current_user(author).unwrap();
+        let note_id = data
+            .add_note(UserId::new(1), "Заметка от архивируемого".into(), later())
+            .unwrap();
+
+        data.archive_user(author).unwrap();
+
+        assert!(data.roster.user(author).unwrap().is_archived());
+        assert_eq!(data.current_user(), None);
+        assert_eq!(
+            data.set_current_user(author).unwrap_err(),
+            tr("Пользователь в архиве")
+        );
+        assert!(
+            data.add_note(UserId::new(1), "Новая заметка".into(), now())
+                .is_err()
+        );
+        assert!(data.notebook.get(note_id).is_some());
+        assert_eq!(
+            data.notebook.get(note_id).unwrap().message,
+            "Заметка от архивируемого"
+        );
+        assert_eq!(data.notebook.get(note_id).unwrap().sent_by, author);
+        assert!(
+            data.recent_notes(UserId::new(1), 50)
+                .iter()
+                .any(|note| note.id == note_id)
+        );
+        data.validate().unwrap();
+
+        let json = serde_json::to_string(&data).unwrap();
+        let loaded = serde_json::from_str::<AppData>(&json)
+            .unwrap()
+            .finish_load()
+            .unwrap();
+        assert!(loaded.roster.user(author).unwrap().is_archived());
+        assert!(loaded.notebook.get(note_id).is_some());
+
+        data.restore_user(author).unwrap();
+        assert!(!data.roster.user(author).unwrap().is_archived());
+        assert_eq!(data.current_user(), None);
+        data.set_current_user(author).unwrap();
+        assert_eq!(data.current_user(), Some(author));
+    }
+
+    #[test]
+    fn archived_user_cannot_be_note_author_or_recipient() {
+        let mut data = sample_data();
+        let author = data.add_user("Пётр Петров".into(), Role::Mentor).unwrap();
+        let recipient = data
+            .add_user("Мария Сидорова".into(), Role::Mentor)
+            .unwrap();
+
+        data.archive_user(recipient).unwrap();
+        data.set_current_user(author).unwrap();
+        assert_eq!(
+            data.add_note(recipient, "Текст".into(), later())
+                .unwrap_err(),
+            tr("Получатель в архиве")
+        );
+
+        data.archive_user(author).unwrap();
+        assert_eq!(data.current_user(), None);
+        assert_eq!(
+            data.set_current_user(author).unwrap_err(),
+            tr("Пользователь в архиве")
+        );
+        assert_eq!(
+            data.add_note(UserId::new(1), "Текст".into(), later())
+                .unwrap_err(),
+            tr("Текущий пользователь не выбран")
+        );
+    }
+
+    #[test]
+    fn archive_user_linked_to_student_fails_without_orphan() {
+        let mut data = sample_data();
+        let current = data.add_user("Пётр Петров".into(), Role::Mentor).unwrap();
+        let student_user = data.roster.students[0].user_id;
+
+        data.set_current_user(current).unwrap();
+        assert_eq!(
+            data.archive_user(student_user).unwrap_err(),
+            tr("Нельзя архивировать пользователя, связанного со студентом")
+        );
+        assert_eq!(data.current_user(), Some(current));
+        assert_eq!(data.roster.students[0].user_id, student_user);
+        assert!(data.roster.user(student_user).is_some());
+        assert!(data.roster.has_students_of(student_user));
+        assert!(!data.roster.user(student_user).unwrap().is_archived());
+    }
+
+    #[test]
+    fn archiving_other_user_preserves_current_user() {
+        let mut data = sample_data();
+        let current = data.add_user("Пётр Петров".into(), Role::Mentor).unwrap();
+        let other = data
+            .add_user("Мария Сидорова".into(), Role::Mentor)
+            .unwrap();
+
+        data.set_current_user(current).unwrap();
+        data.archive_user(other).unwrap();
+
+        assert!(data.roster.user(other).unwrap().is_archived());
+        assert_eq!(data.current_user(), Some(current));
+        data.validate().unwrap();
     }
 
     #[test]
@@ -2140,14 +2269,28 @@ mod tests {
     }
 
     #[test]
+    fn finish_load_rejects_archived_user_linked_to_student_from_json() {
+        assert_finish_load_rejects("archived user linked to student", |value| {
+            value["users"][0]["is_archived"] = json!(true);
+        });
+    }
+
+    #[test]
     fn finish_load_rejects_invalid_current_user_from_json() {
         assert_finish_load_rejects("missing current user", |value| {
             value["current_user"] = json!(99);
         });
 
         assert_finish_load_rejects("archived current user", |value| {
-            value["current_user"] = json!(1);
-            value["users"][0]["is_archived"] = json!(true);
+            value["users"].as_array_mut().unwrap().push(json!({
+                "id": 2,
+                "full_name": "Пётр Петров",
+                "role": "Mentor",
+                "email": null,
+                "phone": null,
+                "is_archived": true
+            }));
+            value["current_user"] = json!(2);
         });
 
         assert_finish_load_rejects("student as current user", |value| {

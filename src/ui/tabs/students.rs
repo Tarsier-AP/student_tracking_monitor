@@ -11,7 +11,7 @@ use crate::models::student::{StudentStatus, TaskStatus};
 use crate::models::{PresenceStatus, Role, StudentId, UserId};
 use crate::ui::theme::{Palette, palette};
 use crate::ui::widgets::{self, ButtonKind};
-use crate::ui::{ClassroomManager, CreateForm};
+use crate::ui::{ClassroomManager, CreateForm, role_label};
 
 struct StudentView {
     name: String,
@@ -33,6 +33,11 @@ struct StudentView {
 
 impl ClassroomManager {
     pub(crate) fn draw_students(&mut self, ui: &mut egui::Ui) {
+        if self.filters.show_users {
+            self.draw_users(ui);
+            return;
+        }
+
         let palette = palette(ui.ctx());
         let active = self
             .session
@@ -106,6 +111,10 @@ impl ClassroomManager {
                 {
                     self.forms.create_form = Some(CreateForm::User);
                 }
+                if widgets::button(ui, tr("Пользователи"), ButtonKind::Secondary, true).clicked()
+                {
+                    self.filters.show_users = true;
+                }
                 ui.add_space(6.0);
                 ui.checkbox(&mut self.filters.show_archived, tr("Архив"));
             });
@@ -118,6 +127,168 @@ impl ClassroomManager {
                     .color(palette.muted),
             );
         }
+    }
+
+    fn draw_users(&mut self, ui: &mut egui::Ui) {
+        let palette = palette(ui.ctx());
+        let active = self
+            .session
+            .data()
+            .roster()
+            .users()
+            .iter()
+            .filter(|user| user.role != Role::Student && !user.is_archived())
+            .count();
+        let archived = self
+            .session
+            .data()
+            .roster()
+            .users()
+            .iter()
+            .filter(|user| user.role != Role::Student && user.is_archived())
+            .count();
+
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(tr("Пользователи"))
+                    .size(18.0)
+                    .color(palette.text),
+            );
+            ui.label(
+                RichText::new(active.to_string())
+                    .monospace()
+                    .size(13.0)
+                    .color(palette.muted),
+            );
+
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::button(ui, tr("+ Пользователь"), ButtonKind::Primary, true).clicked()
+                {
+                    self.forms.create_form = Some(CreateForm::User);
+                }
+                if widgets::button(ui, tr("Студенты"), ButtonKind::Secondary, true).clicked()
+                {
+                    self.filters.show_users = false;
+                }
+                ui.add_space(6.0);
+                ui.checkbox(&mut self.filters.show_archived_users, tr("Архив"));
+            });
+        });
+
+        if archived > 0 {
+            ui.label(
+                RichText::new(trf("В архиве: {0}", &[&archived.to_string()]))
+                    .size(12.0)
+                    .color(palette.muted),
+            );
+        }
+
+        ui.add_space(8.0);
+        widgets::divider(ui);
+        ui.add_space(4.0);
+
+        let show_archived = self.filters.show_archived_users;
+        let rows: Vec<(UserId, String, String, bool)> = self
+            .session
+            .data()
+            .roster()
+            .users()
+            .iter()
+            .filter(|user| user.role != Role::Student && (show_archived || !user.is_archived()))
+            .map(|user| {
+                let role = role_label(user.role);
+                let archived = user.is_archived();
+                let meta = if archived {
+                    trf("Архив · {0}", &[role])
+                } else {
+                    role.to_owned()
+                };
+                (user.id, user.full_name.clone(), meta, archived)
+            })
+            .collect();
+
+        if rows.is_empty() {
+            if archived > 0 && !show_archived {
+                widgets::empty_state(
+                    ui,
+                    tr("Нет активных пользователей"),
+                    tr("Отметьте «Архив», чтобы увидеть архивных"),
+                );
+            } else {
+                widgets::empty_state(
+                    ui,
+                    tr("Пользователей пока нет"),
+                    tr("Добавьте первого пользователя кнопкой «+ Пользователь»"),
+                );
+            }
+            return;
+        }
+
+        egui::ScrollArea::vertical()
+            .id_salt("users_list")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+
+                for (id, name, meta, archived) in rows {
+                    ui.horizontal(|ui| {
+                        let action_width = 96.0;
+                        let spacing = ui.spacing().item_spacing.x;
+                        let text_width = (ui.available_width() - action_width - spacing).max(0.0);
+
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(text_width, 48.0),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.set_width(text_width);
+                                ui.spacing_mut().item_spacing.y = 1.0;
+                                ui.add_space(7.0);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&name).size(14.0).color(palette.text),
+                                    )
+                                    .truncate(),
+                                );
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&meta).size(12.0).color(palette.secondary),
+                                    )
+                                    .truncate(),
+                                );
+                            },
+                        );
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let archive_label = if archived {
+                                tr("Вернуть")
+                            } else {
+                                tr("В архив")
+                            };
+                            if widgets::small_button(ui, archive_label, ButtonKind::Quiet, true)
+                                .clicked()
+                            {
+                                let was_current =
+                                    !archived && self.session.data().current_user() == Some(id);
+                                let result = self.session.change(|data| {
+                                    if archived {
+                                        data.restore_user(id)
+                                    } else {
+                                        data.archive_user(id)
+                                    }
+                                });
+                                let message = if archived {
+                                    tr("Пользователь восстановлен")
+                                } else if was_current {
+                                    tr("Пользователь в архиве, автор заметок сброшен")
+                                } else {
+                                    tr("Пользователь в архиве")
+                                };
+                                self.report(result, message);
+                            }
+                        });
+                    });
+                }
+            });
     }
 
     fn student_list_items(
@@ -480,7 +651,7 @@ impl ClassroomManager {
             .roster()
             .users()
             .iter()
-            .filter(|user| !user.is_archived && user.role != Role::Student)
+            .filter(|user| !user.is_archived() && user.role != Role::Student)
             .map(|user| (user.id, user.full_name.clone()))
             .collect();
 

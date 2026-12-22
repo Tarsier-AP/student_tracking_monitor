@@ -73,6 +73,8 @@ struct Selection {
 
 struct Filters {
     show_archived: bool,
+    show_archived_users: bool,
+    show_users: bool,
     student_search: String,
     student_status: Option<StudentStatus>,
     in_class_only: bool,
@@ -84,6 +86,8 @@ impl Default for Filters {
     fn default() -> Self {
         Self {
             show_archived: false,
+            show_archived_users: false,
+            show_users: false,
             student_search: String::new(),
             student_status: None,
             in_class_only: false,
@@ -576,6 +580,7 @@ impl ClassroomManager {
         ] {
             if widgets::tab_button(ui, self.tab == tab, label).clicked() {
                 self.tab = tab;
+                self.filters.show_users = false;
             }
         }
     }
@@ -816,23 +821,29 @@ impl ClassroomManager {
                     .show(ui, |ui| self.draw_main(ui));
             }
             Tab::Students => {
-                let rect = egui::Panel::right("student_details")
-                    .exact_size(340.0)
-                    .show_separator_line(false)
-                    .frame(Self::side_frame(palette))
-                    .show(ui, |ui| self.draw_students_details(ui))
-                    .response
-                    .rect;
+                if self.filters.show_users {
+                    egui::CentralPanel::default()
+                        .frame(Self::central_frame(palette))
+                        .show(ui, |ui| self.draw_students(ui));
+                } else {
+                    let rect = egui::Panel::right("student_details")
+                        .exact_size(340.0)
+                        .show_separator_line(false)
+                        .frame(Self::side_frame(palette))
+                        .show(ui, |ui| self.draw_students_details(ui))
+                        .response
+                        .rect;
 
-                egui::CentralPanel::default()
-                    .frame(Self::central_frame(palette))
-                    .show(ui, |ui| self.draw_students(ui));
+                    egui::CentralPanel::default()
+                        .frame(Self::central_frame(palette))
+                        .show(ui, |ui| self.draw_students(ui));
 
-                ui.painter().vline(
-                    rect.left() + 0.5,
-                    rect.y_range(),
-                    Stroke::new(1.0, palette.hairline),
-                );
+                    ui.painter().vline(
+                        rect.left() + 0.5,
+                        rect.y_range(),
+                        Stroke::new(1.0, palette.hairline),
+                    );
+                }
             }
             Tab::Queue => {
                 let rect = egui::Panel::right("queue_details")

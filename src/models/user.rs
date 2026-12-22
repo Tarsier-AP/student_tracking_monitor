@@ -81,6 +81,18 @@ impl User {
 
         Ok(())
     }
+
+    pub fn is_archived(&self) -> bool {
+        self.is_archived
+    }
+
+    pub fn archive(&mut self) {
+        self.is_archived = true;
+    }
+
+    pub fn restore(&mut self) {
+        self.is_archived = false;
+    }
 }
 
 fn validate_full_name(full_name: &str) -> Result<(), String> {
@@ -381,5 +393,23 @@ mod tests {
         user.is_archived = true;
 
         assert_eq!(user.id, UserId::new(67));
+    }
+
+    #[test]
+    fn user_can_be_archived_and_restored() {
+        let mut user = User::new(
+            UserId::new(67),
+            String::from("Акакий Акакиевич Башмачкин"),
+            Role::Mentor,
+        )
+        .unwrap();
+
+        assert!(!user.is_archived());
+
+        user.archive();
+        assert!(user.is_archived());
+
+        user.restore();
+        assert!(!user.is_archived());
     }
 }
