@@ -303,6 +303,7 @@ impl ClassroomManager {
     ) {
         match action {
             Some(ClosePromptAction::Cancel) => self.cancel_close(),
+            #[allow(clippy::collapsible_match)]
             Some(ClosePromptAction::Retry) => {
                 if self.retry_close_save().is_ok() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
