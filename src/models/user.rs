@@ -11,6 +11,12 @@ pub enum Role {
     Student,
 }
 
+impl Role {
+    pub fn can_author_notes(self) -> bool {
+        matches!(self, Self::Admin | Self::Mentor)
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct User {
     pub id: UserId,
@@ -150,6 +156,19 @@ mod tests {
 
         assert_eq!(id.0, 67);
     }
+
+    #[test]
+    fn note_author_capability_allows_only_admin_and_mentor() {
+        for (role, expected) in [
+            (Role::Admin, true),
+            (Role::Mentor, true),
+            (Role::Supervisor, false),
+            (Role::Student, false),
+        ] {
+            assert_eq!(role.can_author_notes(), expected, "{role:?}");
+        }
+    }
+
     #[test]
     fn user_new_creates_active_user() {
         let user = User::new(

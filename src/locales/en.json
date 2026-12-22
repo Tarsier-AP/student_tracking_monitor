@@ -177,8 +177,6 @@
   "Свободные идентификаторы закончились": "No identifiers left",
   "Масштаб": "Scale",
   "Нужен ментор или администратор как автор заметок": "A mentor or administrator is required as the note author",
-  "Студент не может быть автором заметки": "A student cannot author a note",
-  "Студент не может быть текущим пользователем": "A student cannot be the current user",
   "Редактировать заметку может только автор": "Only the author can edit the note",
   "Сообщение": "Message",
   "Сообщение длиннее {0} символов": "Message is longer than {0} characters",

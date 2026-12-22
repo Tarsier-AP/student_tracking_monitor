@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use crate::i18n::{tr, trf};
 use crate::models::student::{StudentStatus, TaskStatus};
 use crate::models::{PresenceStatus, Role, StudentId, UserId};
+use crate::storage::data::AppData;
 use crate::ui::theme::{Palette, palette};
 use crate::ui::widgets::{self, ButtonKind};
 use crate::ui::{ClassroomManager, CreateForm, role_label};
@@ -29,6 +30,19 @@ struct StudentView {
     last_visit: String,
     last_exit: String,
     user_id: UserId,
+}
+
+fn note_author_options(data: &AppData) -> Vec<(UserId, String)> {
+    data.roster()
+        .users()
+        .iter()
+        .filter(|user| !user.is_archived() && user.role.can_author_notes())
+        .map(|user| (user.id, user.full_name.clone()))
+        .collect()
+}
+
+fn can_add_note(current: Option<UserId>, authors: &[(UserId, String)], text: &str) -> bool {
+    authors.iter().any(|(id, _)| Some(*id) == current) && !text.trim().is_empty()
 }
 
 impl ClassroomManager {
@@ -645,15 +659,7 @@ impl ClassroomManager {
     }
 
     fn draw_note_author(&mut self, ui: &mut egui::Ui, palette: Palette) -> Vec<(UserId, String)> {
-        let authors: Vec<(UserId, String)> = self
-            .session
-            .data()
-            .roster()
-            .users()
-            .iter()
-            .filter(|user| !user.is_archived() && user.role != Role::Student)
-            .map(|user| (user.id, user.full_name.clone()))
-            .collect();
+        let authors = note_author_options(self.session.data());
 
         let current = self.session.data().current_user();
         let selected_name = current
@@ -771,15 +777,72 @@ impl ClassroomManager {
         ui.add_space(10.0);
         widgets::field_multiline(ui, tr("Новая заметка"), &mut self.forms.note_text, 3);
 
-        let can_add = authors
-            .iter()
-            .any(|(id, _)| Some(*id) == self.session.data().current_user())
-            && !self.forms.note_text.trim().is_empty();
+        let can_add = can_add_note(
+            self.session.data().current_user(),
+            authors,
+            &self.forms.note_text,
+        );
 
         if widgets::small_button(ui, tr("Добавить заметку"), ButtonKind::Primary, can_add).clicked()
         {
             let result = self.add_note(recipient);
             self.report(result, tr("Заметка добавлена"));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn note_author_options_include_only_active_admin_and_mentor() {
+        let mut data = AppData::default();
+        let admin = data.add_user("Админ".into(), Role::Admin).unwrap();
+        let mentor = data.add_user("Ментор".into(), Role::Mentor).unwrap();
+        let supervisor = data
+            .add_user("Руководитель".into(), Role::Supervisor)
+            .unwrap();
+        data.add_student("Студент".into(), "ИС-21".into()).unwrap();
+
+        let options = note_author_options(&data);
+        let ids: Vec<UserId> = options.iter().map(|(id, _)| *id).collect();
+
+        assert_eq!(ids, [admin, mentor]);
+        assert!(!ids.contains(&supervisor));
+
+        data.archive_user(mentor).unwrap();
+        let ids: Vec<UserId> = note_author_options(&data)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(ids, [admin]);
+    }
+
+    #[test]
+    fn previously_selected_author_becoming_ineligible_cannot_continue() {
+        let mut data = AppData::default();
+        let author = data.add_user("Ментор".into(), Role::Mentor).unwrap();
+        let recipient = data
+            .add_user("Получатель".into(), Role::Supervisor)
+            .unwrap();
+        data.set_current_user(author).unwrap();
+
+        let mut value = serde_json::to_value(&data).unwrap();
+        value["users"][0]["role"] = serde_json::json!("Supervisor");
+        let mut data: AppData = serde_json::from_value(value).unwrap();
+
+        assert_eq!(data.current_user(), Some(author));
+        let authors = note_author_options(&data);
+        assert!(!authors.iter().any(|(id, _)| *id == author));
+        assert!(!can_add_note(data.current_user(), &authors, "Текст"));
+
+        let timestamp: Timestamp = "2026-11-24T12:00:00Z".parse().unwrap();
+        assert_eq!(
+            data.add_note(recipient, String::from("Текст"), timestamp)
+                .unwrap_err(),
+            tr("Нужен ментор или администратор как автор заметок")
+        );
+        assert!(data.validate().is_err());
     }
 }

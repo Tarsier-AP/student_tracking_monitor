@@ -103,8 +103,8 @@ impl AppData {
                 ]));
             }
 
-            if self.roster.users[index].role == Role::Student {
-                return Err(tr("Студент не может быть текущим пользователем").into());
+            if !self.roster.users[index].role.can_author_notes() {
+                return Err(tr("Нужен ментор или администратор как автор заметок").into());
             }
         }
 
@@ -484,8 +484,8 @@ impl AppData {
             return Err(tr("Пользователь в архиве").into());
         }
 
-        if self.roster.users[index].role == Role::Student {
-            return Err(tr("Студент не может быть автором заметки").into());
+        if !self.roster.users[index].role.can_author_notes() {
+            return Err(tr("Нужен ментор или администратор как автор заметок").into());
         }
 
         self.current_user = Some(id);
@@ -515,8 +515,8 @@ impl AppData {
             return Err(tr("Автор в архиве").into());
         }
 
-        if self.roster.users[author_index].role == Role::Student {
-            return Err(tr("Студент не может быть автором заметки").into());
+        if !self.roster.users[author_index].role.can_author_notes() {
+            return Err(tr("Нужен ментор или администратор как автор заметок").into());
         }
 
         let recipient_index = self
@@ -1709,6 +1709,68 @@ mod tests {
     }
 
     #[test]
+    fn note_author_role_matrix_covers_selection_and_creation() {
+        let policy_error = tr("Нужен ментор или администратор как автор заметок");
+
+        for (role, allowed) in [
+            (Role::Admin, true),
+            (Role::Mentor, true),
+            (Role::Supervisor, false),
+            (Role::Student, false),
+        ] {
+            let mut data = sample_data();
+            data.roster.users[0].role = role;
+
+            let selection = data.set_current_user(UserId::new(1));
+            if allowed {
+                selection.unwrap();
+                assert_eq!(data.current_user(), Some(UserId::new(1)));
+                data.add_note(UserId::new(1), String::from("Текст"), later())
+                    .unwrap();
+                assert_eq!(data.notebook.len(), 2);
+            } else {
+                assert_eq!(selection.unwrap_err(), policy_error);
+                assert_eq!(data.current_user(), None);
+            }
+
+            let mut direct = sample_data();
+            direct.roster.users[0].role = role;
+            direct.current_user = Some(UserId::new(1));
+            let created = direct.add_note(UserId::new(1), String::from("Текст"), later());
+            if allowed {
+                created.unwrap();
+                assert_eq!(direct.notebook.len(), 2);
+            } else {
+                assert_eq!(created.unwrap_err(), policy_error);
+                assert_eq!(direct.notebook.len(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn previously_selected_author_becoming_ineligible_cannot_create_notes() {
+        let mut data = sample_data();
+        let author = data.add_user("Пётр Петров".into(), Role::Mentor).unwrap();
+        data.set_current_user(author).unwrap();
+
+        let index = data.roster.user_index(author).unwrap();
+        data.roster.users[index].role = Role::Supervisor;
+
+        let policy_error = tr("Нужен ментор или администратор как автор заметок");
+        let before = data.notebook.len();
+
+        assert_eq!(data.current_user(), Some(author));
+        assert_eq!(
+            data.add_note(UserId::new(1), String::from("Текст"), later())
+                .unwrap_err(),
+            policy_error
+        );
+        assert_eq!(data.notebook.len(), before);
+        assert_eq!(data.set_current_user(author).unwrap_err(), policy_error);
+        assert_eq!(data.validate().unwrap_err(), policy_error);
+    }
+
+    #[test]
     fn add_note_rejects_unknown_or_archived_recipient() {
         let mut data = sample_data();
         data.set_current_user(UserId::new(1)).unwrap();
@@ -2297,6 +2359,19 @@ mod tests {
             value["current_user"] = json!(1);
             value["users"][0]["role"] = json!("Student");
         });
+    }
+
+    #[test]
+    fn finish_load_rejects_current_user_with_ineligible_role() {
+        let policy_error = tr("Нужен ментор или администратор как автор заметок");
+
+        for role in ["Supervisor", "Student"] {
+            let result = finish_load_fixture(|value| {
+                value["current_user"] = json!(1);
+                value["users"][0]["role"] = json!(role);
+            });
+            assert_eq!(result.unwrap_err(), policy_error, "{role}");
+        }
     }
 
     #[test]
