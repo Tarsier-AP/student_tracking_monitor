@@ -12,7 +12,7 @@ use crate::models::{PresenceStatus, Role, StudentId, UserId};
 use crate::storage::data::AppData;
 use crate::ui::theme::{Palette, palette};
 use crate::ui::widgets::{self, ButtonKind};
-use crate::ui::{ClassroomManager, CreateForm, role_label};
+use crate::ui::{ClassroomManager, CreateForm, Filters, role_label};
 
 struct StudentView {
     name: String,
@@ -43,6 +43,36 @@ fn note_author_options(data: &AppData) -> Vec<(UserId, String)> {
 
 fn can_add_note(current: Option<UserId>, authors: &[(UserId, String)], text: &str) -> bool {
     authors.iter().any(|(id, _)| Some(*id) == current) && !text.trim().is_empty()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StudentListEmptyState {
+    EmptyDataset,
+    NoMatches,
+}
+
+fn has_active_student_filters(filters: &Filters, has_archived_students: bool) -> bool {
+    !filters.student_search.trim().is_empty()
+        || filters.student_status.is_some()
+        || filters.in_class_only
+        || (!filters.show_archived && has_archived_students)
+}
+
+fn student_list_empty_state(
+    has_students: bool,
+    has_archived_students: bool,
+    items_empty: bool,
+    filters: &Filters,
+) -> Option<StudentListEmptyState> {
+    if !items_empty {
+        return None;
+    }
+
+    if !has_students || !has_active_student_filters(filters, has_archived_students) {
+        Some(StudentListEmptyState::EmptyDataset)
+    } else {
+        Some(StudentListEmptyState::NoMatches)
+    }
 }
 
 impl ClassroomManager {
@@ -366,16 +396,29 @@ impl ClassroomManager {
         ui: &mut egui::Ui,
         items: Vec<(StudentId, String, String, egui::Color32)>,
     ) {
-        if items.is_empty() {
-            if self.filters.student_search.trim().is_empty() {
-                widgets::empty_state(
-                    ui,
-                    tr("Студентов пока нет"),
-                    tr("Добавьте первого студента кнопкой «+ Студент»"),
-                );
-            } else {
-                widgets::empty_state(ui, tr("Ничего не найдено"), tr("Измените поисковый запрос"));
+        let students = self.session.data().roster().students();
+        let empty_state = student_list_empty_state(
+            !students.is_empty(),
+            students.iter().any(|student| student.is_archived()),
+            items.is_empty(),
+            &self.filters,
+        );
+
+        match empty_state {
+            Some(StudentListEmptyState::EmptyDataset) => widgets::empty_state(
+                ui,
+                tr("Студентов пока нет"),
+                tr("Добавьте первого студента кнопкой «+ Студент»"),
+            ),
+            Some(StudentListEmptyState::NoMatches) => {
+                let hint = if self.filters.student_search.trim().is_empty() {
+                    tr("Измените фильтры")
+                } else {
+                    tr("Измените поисковый запрос")
+                };
+                widgets::empty_state(ui, tr("Ничего не найдено"), hint);
             }
+            None => {}
         }
         egui::ScrollArea::vertical()
             .id_salt("students_list")
@@ -794,6 +837,77 @@ impl ClassroomManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn truly_empty_student_dataset_shows_empty_dataset_state() {
+        let filters = Filters::default();
+
+        assert_eq!(
+            student_list_empty_state(false, false, true, &filters),
+            Some(StudentListEmptyState::EmptyDataset)
+        );
+    }
+
+    #[test]
+    fn data_without_active_filters_has_no_empty_state() {
+        let filters = Filters::default();
+
+        assert!(!has_active_student_filters(&filters, false));
+        assert_eq!(student_list_empty_state(true, false, false, &filters), None);
+    }
+
+    #[test]
+    fn text_search_no_match_shows_no_matches() {
+        let filters = Filters {
+            student_search: "Иван".into(),
+            ..Filters::default()
+        };
+
+        assert!(has_active_student_filters(&filters, false));
+        assert_eq!(
+            student_list_empty_state(true, false, true, &filters),
+            Some(StudentListEmptyState::NoMatches)
+        );
+    }
+
+    #[test]
+    fn status_filter_no_match_shows_no_matches() {
+        let filters = Filters {
+            student_status: Some(StudentStatus::AtComputer),
+            ..Filters::default()
+        };
+
+        assert!(has_active_student_filters(&filters, false));
+        assert_eq!(
+            student_list_empty_state(true, false, true, &filters),
+            Some(StudentListEmptyState::NoMatches)
+        );
+    }
+
+    #[test]
+    fn archived_filter_no_match_shows_no_matches() {
+        let filters = Filters::default();
+
+        assert!(has_active_student_filters(&filters, true));
+        assert_eq!(
+            student_list_empty_state(true, true, true, &filters),
+            Some(StudentListEmptyState::NoMatches)
+        );
+    }
+
+    #[test]
+    fn in_class_filter_no_match_shows_no_matches() {
+        let filters = Filters {
+            in_class_only: true,
+            ..Filters::default()
+        };
+
+        assert!(has_active_student_filters(&filters, false));
+        assert_eq!(
+            student_list_empty_state(true, false, true, &filters),
+            Some(StudentListEmptyState::NoMatches)
+        );
+    }
 
     #[test]
     fn note_author_options_include_only_active_admin_and_mentor() {
