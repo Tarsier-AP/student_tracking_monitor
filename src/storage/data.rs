@@ -53,6 +53,13 @@ impl AppData {
 
     pub fn finish_load(mut self) -> Result<Self, String> {
         self.notebook.normalize_counter();
+
+        if let Some(index) = self.current_user.and_then(|id| self.roster.user_index(id))
+            && !self.roster.users[index].role.can_author_notes()
+        {
+            self.current_user = None;
+        }
+
         self.validate()?;
         Ok(self)
     }
@@ -2354,23 +2361,23 @@ mod tests {
             }));
             value["current_user"] = json!(2);
         });
-
-        assert_finish_load_rejects("student as current user", |value| {
-            value["current_user"] = json!(1);
-            value["users"][0]["role"] = json!("Student");
-        });
     }
 
     #[test]
-    fn finish_load_rejects_current_user_with_ineligible_role() {
-        let policy_error = tr("Нужен ментор или администратор как автор заметок");
-
+    fn finish_load_clears_current_user_with_ineligible_role() {
         for role in ["Supervisor", "Student"] {
-            let result = finish_load_fixture(|value| {
+            let mut data = finish_load_fixture(|value| {
                 value["current_user"] = json!(1);
                 value["users"][0]["role"] = json!(role);
-            });
-            assert_eq!(result.unwrap_err(), policy_error, "{role}");
+            })
+            .unwrap();
+            assert_eq!(data.current_user(), None, "{role}");
+
+            let mentor = data
+                .add_user(String::from("Пётр Петров"), Role::Mentor)
+                .unwrap();
+            data.set_current_user(mentor).unwrap();
+            data.validate().unwrap();
         }
     }
 
