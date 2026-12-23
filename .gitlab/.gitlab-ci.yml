@@ -1,0 +1,147 @@
+stages: [lint, test, release]
+
+workflow:
+  auto_cancel:
+    on_new_commit: interruptible
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_TAG =~ /^v/
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "web"
+
+variables:
+  APP: student_tracking_monitor
+  RUST_VERSION: "1.95" 
+  CARGO_TERM_COLOR: always
+  CARGO_HOME: $CI_PROJECT_DIR/.cargo-home
+  ENABLE_LINUX_ARM64: "false"
+  ENABLE_WINDOWS_X86_64: "false"
+  ENABLE_WINDOWS_ARM64: "false"
+  ENABLE_MACOS_ARM64: "false"
+  ENABLE_MACOS_X86_64: "false"
+
+lint:
+  stage: lint
+  image: rust:${RUST_VERSION}-bookworm
+  tags: [linux-x86_64]
+  interruptible: true
+  script:
+    - |
+      if [ -n "$CI_COMMIT_TAG" ]; then
+        version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+        if [ "v$version" != "$CI_COMMIT_TAG" ]; then
+          echo "Tag $CI_COMMIT_TAG does not match Cargo.toml version $version"
+          exit 1
+        fi
+      fi
+    - rustup component add rustfmt clippy
+    - cargo fmt --all --check
+    - cargo clippy --all-targets --locked -- -D warnings
+
+.build:
+  stage: test
+  needs: [lint]
+  interruptible: true
+  timeout: 45m
+  cache:
+    key: $CI_JOB_NAME
+    paths: [.cargo-home/registry, .cargo-home/git, target]
+  artifacts:
+    paths: [dist/]
+    expire_in: 1 week
+
+.unix:
+  extends: .build
+  script:
+    - cargo build --locked
+    - cargo test --locked
+    - |
+      if [ -n "$CI_COMMIT_TAG" ]; then
+        cargo build --release --locked
+        mkdir -p dist
+        tar -czf "dist/$APP-$CI_JOB_NAME.tar.gz" -C target/release "$APP"
+      fi
+
+.linux:
+  extends: .unix
+  image: rust:${RUST_VERSION}-bookworm
+
+.macos:
+  extends: .unix
+  variables:
+    RUSTUP_TOOLCHAIN: $RUST_VERSION
+  before_script:
+    - rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+
+.windows:
+  extends: .build
+  variables:
+    RUSTUP_TOOLCHAIN: $RUST_VERSION
+  before_script:
+    - rustup toolchain install $env:RUST_VERSION --profile minimal --no-self-update
+  script:
+    - cargo build --locked
+    - cargo test --locked
+    - |
+      if ($env:CI_COMMIT_TAG) {
+        cargo build --release --locked
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        New-Item -ItemType Directory -Force dist | Out-Null
+        Compress-Archive -Force -Path "target/release/$env:APP.exe" -DestinationPath "dist/$env:APP-$env:CI_JOB_NAME.zip"
+      }
+
+linux-x86_64:
+  extends: .linux
+  tags: [linux-x86_64]
+
+linux-arm64:
+  extends: .linux
+  tags: [linux-arm64]
+  rules:
+    - if: $ENABLE_LINUX_ARM64 == "true"
+
+windows-x86_64:
+  extends: .windows
+  tags: [windows-x86_64]
+  rules:
+    - if: $ENABLE_WINDOWS_X86_64 == "true"
+
+windows-arm64:
+  extends: .windows
+  tags: [windows-arm64]
+  rules:
+    - if: $ENABLE_WINDOWS_ARM64 == "true"
+
+macos-arm64:
+  extends: .macos
+  tags: [macos-arm64]
+  rules:
+    - if: $ENABLE_MACOS_ARM64 == "true"
+
+macos-x86_64:
+  extends: .macos
+  tags: [macos-x86_64]
+  rules:
+    - if: $ENABLE_MACOS_X86_64 == "true"
+
+release:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/cli:latest
+  tags: [linux-x86_64]
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+  needs:
+    - linux-x86_64
+    - { job: linux-arm64, optional: true }
+    - { job: windows-x86_64, optional: true }
+    - { job: windows-arm64, optional: true }
+    - { job: macos-arm64, optional: true }
+    - { job: macos-x86_64, optional: true }
+  variables:
+    GLAB_ENABLE_CI_AUTOLOGIN: "true"
+  script:
+    - >
+      glab release create "$CI_COMMIT_TAG" dist/*
+      --name "$CI_COMMIT_TAG"
+      --notes "Release $CI_COMMIT_TAG"
+      --use-package-registry
