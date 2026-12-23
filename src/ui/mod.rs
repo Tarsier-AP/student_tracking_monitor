@@ -1252,4 +1252,74 @@ mod tests {
         assert!(manager.session.is_dirty());
         assert_eq!(store.stored_data().roster().users().len(), 0);
     }
+
+    fn manager_with_student() -> (ClassroomManager, StudentId) {
+        let mut manager = manager(MemoryStore::new(AppData::default()));
+        manager
+            .session
+            .change(|data| {
+                data.add_student(String::from("Иван Иванов"), String::from("ИС-21"))?;
+                Ok(())
+            })
+            .unwrap();
+        let id = manager.session.data().roster().students()[0].id;
+        (manager, id)
+    }
+
+    fn manager_with_computer() -> (ClassroomManager, ComputerId) {
+        let mut manager = manager(MemoryStore::new(AppData::default()));
+        manager
+            .session
+            .change(|data| {
+                data.add_computer(String::from("PC-01"), String::from("101"), 2)?;
+                Ok(())
+            })
+            .unwrap();
+        let id = manager.session.data().lab().computers()[0].id;
+        (manager, id)
+    }
+
+    #[test]
+    fn deleted_student_selection_is_cleared() {
+        let (mut manager, id) = manager_with_student();
+        manager.selection.selected_student = Some(id);
+
+        let result = manager.session.change(|data| data.delete_student(id));
+        manager.report(result, tr("Удалено"));
+
+        assert_eq!(manager.selection.selected_student, None);
+    }
+
+    #[test]
+    fn archived_student_selection_is_preserved() {
+        let (mut manager, id) = manager_with_student();
+        manager.selection.selected_student = Some(id);
+
+        let result = manager.session.change(|data| data.archive_student(id));
+        manager.report(result, tr("Студент в архиве"));
+
+        assert_eq!(manager.selection.selected_student, Some(id));
+    }
+
+    #[test]
+    fn deleted_computer_selection_is_cleared() {
+        let (mut manager, id) = manager_with_computer();
+        manager.selection.selected_computer = Some(id);
+
+        let result = manager.session.change(|data| data.delete_computer(id));
+        manager.report(result, tr("Удалено"));
+
+        assert_eq!(manager.selection.selected_computer, None);
+    }
+
+    #[test]
+    fn archived_computer_selection_is_preserved() {
+        let (mut manager, id) = manager_with_computer();
+        manager.selection.selected_computer = Some(id);
+
+        let result = manager.session.change(|data| data.archive_computer(id));
+        manager.report(result, tr("Компьютер в архиве"));
+
+        assert_eq!(manager.selection.selected_computer, Some(id));
+    }
 }

@@ -316,4 +316,13 @@ mod tests {
         assert_eq!(translated, key);
         assert!(std::ptr::eq(translated, key.as_str()));
     }
+
+    #[test]
+    fn tr_output_changes_with_language() {
+        set_language(Lang::Ru);
+        assert_eq!(tr("Главное"), "Главное");
+        set_language(Lang::En);
+        assert_eq!(tr("Главное"), "Main");
+        set_language(Lang::default());
+    }
 }

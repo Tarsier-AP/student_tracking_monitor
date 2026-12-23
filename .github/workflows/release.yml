@@ -91,20 +91,45 @@ jobs:
       - name: Build
         run: cargo build --release --locked
 
+      - name: Stage package contents
+        run: |
+          mkdir -p staging
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cp target/release/student_tracking_monitor.exe staging/
+            printf 'ClassroomManager package contents:\n- student_tracking_monitor.exe   executable\n- README.md                  English documentation\n- README.ru.md               Russian documentation\n- LICENSE                    MIT license\n' > staging/PACKAGE-CONTENTS.txt
+          else
+            cp target/release/student_tracking_monitor staging/
+            printf 'ClassroomManager package contents:\n- student_tracking_monitor   executable\n- README.md                  English documentation\n- README.ru.md               Russian documentation\n- LICENSE                    MIT license\n' > staging/PACKAGE-CONTENTS.txt
+          fi
+          cp README.md README.ru.md LICENSE staging/
+
       - name: Package (Unix)
         if: runner.os != 'Windows'
         run: |
-          tar -czf "student_tracking_monitor-${{ matrix.name }}.tar.gz" \
-            -C target/release student_tracking_monitor
+          tar -czf "student_tracking_monitor-${{ matrix.name }}.tar.gz" -C staging .
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Compress-Archive -Path target/release/student_tracking_monitor.exe `
-            -DestinationPath "student_tracking_monitor-${{ matrix.name }}.zip"
+          Compress-Archive -Path staging\* -DestinationPath "student_tracking_monitor-${{ matrix.name }}.zip"
+
+      - name: Checksums (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "student_tracking_monitor-${{ matrix.name }}.tar.gz" > "SHA256SUMS-${{ matrix.name }}"
+          else
+            shasum -a 256 "student_tracking_monitor-${{ matrix.name }}.tar.gz" > "SHA256SUMS-${{ matrix.name }}"
+          fi
+
+      - name: Checksums (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-FileHash "student_tracking_monitor-${{ matrix.name }}.zip" -Algorithm SHA256 | Format-Table -HideTableHeaders | Out-File -FilePath "SHA256SUMS-${{ matrix.name }}" -Encoding utf8
 
       - name: Upload to release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" student_tracking_monitor-${{ matrix.name }}.* --clobber
+        run: gh release upload "$GITHUB_REF_NAME" "student_tracking_monitor-${{ matrix.name }}.*" "SHA256SUMS-${{ matrix.name }}" --clobber
