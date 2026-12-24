@@ -637,7 +637,7 @@ mod tests {
         PresenceStatus, Role, StudentId, User, UserId,
     };
     use serde_json::json;
-    use url::Url;
+    use std::collections::HashSet;
 
     fn later() -> Timestamp {
         "2026-11-24T11:00:00Z".parse().unwrap()
@@ -658,14 +658,14 @@ mod tests {
             StudentId::new(10),
             UserId::new(1),
             "ИС-21".into(),
-            vec![Url::parse("https://github.com/example/project").unwrap()],
+            vec![String::from("https://github.com/example/project")],
         )
         .unwrap();
 
         student
             .set_task(Task {
                 title: "Реализовать авторизацию".into(),
-                redmine_url: Some(Url::parse("https://redmine.example.com/issues/123").unwrap()),
+                redmine_url: Some(String::from("https://redmine.example.com/issues/123")),
                 status: TaskStatus::InProgress,
                 deadline: Some(jiff::civil::date(2026, 12, 31)),
             })
@@ -708,7 +708,7 @@ mod tests {
     fn finish_load_fixture(mutate: impl FnOnce(&mut serde_json::Value)) -> Result<AppData, String> {
         let mut value = serde_json::to_value(sample_data()).unwrap();
         mutate(&mut value);
-        let data: AppData = serde_json::from_value(value).expect("fixture must deserialize");
+        let data: AppData = serde_json::from_value(value).map_err(|error| error.to_string())?;
         data.finish_load()
     }
 
@@ -800,7 +800,7 @@ mod tests {
         data.unassign(student, now()).unwrap();
         data.assign(student, ComputerId::new(5), now()).unwrap();
 
-        assert_eq!(data.lab.computers[0].students(), [student]);
+        assert_eq!(data.lab.computers[0].students(), &HashSet::from([student]));
         assert!(data.queue.is_empty());
         assert_eq!(
             data.roster.students[0].presence_status(),
@@ -816,7 +816,10 @@ mod tests {
             data.assign(StudentId::new(10), ComputerId::new(5), now())
                 .is_err()
         );
-        assert_eq!(data.lab.computers[0].students(), [StudentId::new(10)]);
+        assert_eq!(
+            data.lab.computers[0].students(),
+            &HashSet::from([StudentId::new(10)])
+        );
     }
 
     #[test]
@@ -831,7 +834,10 @@ mod tests {
             Err("Студент не за этим компьютером".into())
         );
 
-        assert_eq!(data.lab.computers[0].students(), [StudentId::new(10)]);
+        assert_eq!(
+            data.lab.computers[0].students(),
+            &HashSet::from([StudentId::new(10)])
+        );
         assert_eq!(
             data.roster.students[0].presence_status(),
             PresenceStatus::AtComputer
@@ -1284,7 +1290,7 @@ mod tests {
         assert_eq!(task.deadline, Some(jiff::civil::date(2027, 1, 31)));
         assert_eq!(
             task.redmine_url,
-            Some(Url::parse("https://redmine.example.com/issues/7").unwrap())
+            Some(String::from("https://redmine.example.com/issues/7"))
         );
         assert_eq!(data.roster.students[0].repositories().len(), 2);
     }
@@ -2142,7 +2148,7 @@ mod tests {
         data.unassign(id, now()).unwrap();
         data.seat_next_from_queue(later()).unwrap();
 
-        assert_eq!(data.lab.computers[0].students(), [id]);
+        assert_eq!(data.lab.computers[0].students(), &HashSet::from([id]));
         assert_eq!(
             data.roster.students[0].presence_status(),
             PresenceStatus::AtComputer

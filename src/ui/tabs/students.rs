@@ -673,13 +673,9 @@ impl ClassroomManager {
                 .and_then(|task| task.deadline)
                 .map(|deadline| deadline.strftime("%d.%m.%Y").to_string()),
             task_url: task
-                .and_then(|task| task.redmine_url.as_ref())
+                .and_then(|task| task.redmine_url.as_deref())
                 .map(ToString::to_string),
-            repositories: student
-                .repositories()
-                .iter()
-                .map(ToString::to_string)
-                .collect(),
+            repositories: student.repositories().iter().map(Clone::clone).collect(),
             last_visit: student
                 .last_visit()
                 .map(format_activity)

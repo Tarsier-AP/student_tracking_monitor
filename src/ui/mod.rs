@@ -481,7 +481,7 @@ impl ClassroomManager {
                 .map(|deadline| deadline.strftime("%Y-%m-%d").to_string())
                 .unwrap_or_default(),
             task_url: task
-                .and_then(|task| task.redmine_url.as_ref())
+                .and_then(|task| task.redmine_url.as_deref())
                 .map(ToString::to_string)
                 .unwrap_or_default(),
             repositories: student

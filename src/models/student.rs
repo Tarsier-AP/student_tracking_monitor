@@ -1,6 +1,6 @@
 use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
-use url::Url;
+use std::collections::HashSet;
 
 use super::UserId;
 
@@ -59,7 +59,7 @@ pub struct StudentDetails {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Task {
     pub title: String,
-    pub redmine_url: Option<Url>,
+    pub redmine_url: Option<String>,
     pub status: TaskStatus,
     pub deadline: Option<Date>,
 }
@@ -71,7 +71,8 @@ impl Task {
         }
 
         if let Some(url) = &self.redmine_url
-            && !matches!(url.scheme(), "http" | "https")
+            && !url.starts_with("http://")
+            && !url.starts_with("https://")
         {
             return Err(tr("Ссылка должна быть http или https").to_owned());
         }
@@ -87,7 +88,7 @@ pub struct Student {
     group: String,
     presence_status: PresenceStatus,
     task: Option<Task>,
-    repositories: Vec<Url>,
+    repositories: Vec<String>,
     last_visit: Option<Timestamp>,
     last_exit: Option<Timestamp>,
     is_archived: bool,
@@ -133,7 +134,7 @@ impl Student {
         id: StudentId,
         user_id: UserId,
         group: String,
-        repositories: Vec<Url>,
+        repositories: Vec<String>,
     ) -> Result<Self, String> {
         validate_group(&group)?;
         validate_repositories(&repositories)?;
@@ -181,7 +182,7 @@ impl Student {
         self.task.as_ref()
     }
 
-    pub fn repositories(&self) -> &[Url] {
+    pub fn repositories(&self) -> &[String] {
         &self.repositories
     }
 
@@ -219,7 +220,7 @@ impl Student {
         self.task = None;
     }
 
-    pub fn set_repositories(&mut self, repositories: Vec<Url>) -> Result<(), String> {
+    pub fn set_repositories(&mut self, repositories: Vec<String>) -> Result<(), String> {
         validate_repositories(&repositories)?;
         self.repositories = repositories;
         Ok(())
@@ -289,7 +290,10 @@ pub fn parse_task(
     let redmine_url = if url_text.is_empty() {
         None
     } else {
-        Some(Url::parse(url_text).map_err(|_| tr("Неверная ссылка").to_owned())?)
+        if !url_text.contains("://") {
+            return Err(tr("Неверная ссылка").to_owned());
+        }
+        Some(url_text.to_owned())
     };
 
     let task = Task {
@@ -303,8 +307,9 @@ pub fn parse_task(
     Ok(Some(task))
 }
 
-pub fn parse_repositories(text: &str) -> Result<Vec<Url>, String> {
+pub fn parse_repositories(text: &str) -> Result<Vec<String>, String> {
     let mut repositories = Vec::new();
+    let mut seen = HashSet::new();
 
     for line in text.lines() {
         let line = line.trim();
@@ -316,14 +321,12 @@ pub fn parse_repositories(text: &str) -> Result<Vec<Url>, String> {
         validate_repository_length(line)?;
         validate_repository_limit(repositories.len() + 1)?;
 
-        let repository = Url::parse(line).map_err(|_| trf("Неверная ссылка: {0}", &[line]))?;
-        validate_repository_scheme(&repository, line)?;
-
-        if repositories.contains(&repository) {
+        if !seen.insert(line.to_owned()) {
             return Err(tr("Список содержит повторяющиеся репозитории").to_owned());
         }
 
-        repositories.push(repository);
+        validate_repository_scheme(line, line)?;
+        repositories.push(line.to_owned());
     }
 
     Ok(repositories)
@@ -353,20 +356,26 @@ fn validate_repository_limit(count: usize) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_repository_scheme(repository: &Url, display: &str) -> Result<(), String> {
-    if !matches!(repository.scheme(), "http" | "https" | "ssh" | "git") {
+fn validate_repository_scheme(repository: &str, display: &str) -> Result<(), String> {
+    let scheme = repository.split("://").next();
+    if !matches!(scheme, Some("http" | "https" | "ssh" | "git")) {
         return Err(trf("Недопустимая схема ссылки: {0}", &[display]));
     }
 
     Ok(())
 }
 
-fn validate_repository(repository: &Url) -> Result<(), String> {
-    validate_repository_length(repository.as_str())?;
-    validate_repository_scheme(repository, repository.as_str())
+fn validate_repository(repository: &str) -> Result<(), String> {
+    validate_repository_length(repository)?;
+
+    if !repository.contains("://") {
+        return Err(trf("Неверная ссылка: {0}", &[repository]));
+    }
+
+    validate_repository_scheme(repository, repository)
 }
 
-fn validate_repositories(repositories: &[Url]) -> Result<(), String> {
+fn validate_repositories(repositories: &[String]) -> Result<(), String> {
     validate_repository_limit(repositories.len())?;
 
     for repository in repositories {
@@ -380,17 +389,14 @@ fn validate_repositories(repositories: &[Url]) -> Result<(), String> {
     Ok(())
 }
 
-fn has_duplicate_repositories(repositories: &[Url]) -> bool {
-    repositories
-        .iter()
-        .enumerate()
-        .any(|(index, repository)| repositories[..index].contains(repository))
+fn has_duplicate_repositories(repositories: &[String]) -> bool {
+    let mut seen = HashSet::new();
+    repositories.iter().any(|repo| !seen.insert(repo))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use url::Url;
 
     fn timestamp(text: &str) -> Timestamp {
         text.parse().unwrap()
@@ -406,22 +412,22 @@ mod tests {
         .unwrap()
     }
 
-    fn github_url() -> Url {
-        Url::parse("https://github.com/example/project").unwrap()
+    fn github_url() -> String {
+        String::from("https://github.com/example/project")
     }
 
-    fn gitlab_url() -> Url {
-        Url::parse("https://gitlab.com/example/project").unwrap()
+    fn gitlab_url() -> String {
+        String::from("https://gitlab.com/example/project")
     }
 
-    fn codeberg_url() -> Url {
-        Url::parse("https://codeberg.org/example/project").unwrap()
+    fn codeberg_url() -> String {
+        String::from("https://codeberg.org/example/project")
     }
 
     fn create_task() -> Task {
         Task {
             title: String::from("Реализовать авторизацию"),
-            redmine_url: Some(Url::parse("https://redmine.example.com/issues/123").unwrap()),
+            redmine_url: Some(String::from("https://redmine.example.com/issues/123")),
             status: TaskStatus::NotStarted,
             deadline: Some(jiff::civil::date(2026, 12, 31)),
         }
@@ -462,7 +468,7 @@ mod tests {
         assert_eq!(task.deadline, Some(jiff::civil::date(2026, 12, 31)));
         assert_eq!(
             task.redmine_url,
-            Some(Url::parse("https://redmine.example.com/issues/1").unwrap())
+            Some(String::from("https://redmine.example.com/issues/1"))
         );
     }
 

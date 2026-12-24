@@ -107,7 +107,10 @@ pub fn tr(key: &str) -> &str {
 pub fn trf(key: &str, args: &[&str]) -> String {
     let mut text = tr(key).to_owned();
 
-    for (index, arg) in args.iter().enumerate() {
+    // Replace from highest index to lowest so that an argument value
+    // containing an earlier placeholder (e.g. `{0}` inside the value for `{1}`)
+    // is not accidentally overwritten by a later replacement.
+    for (index, arg) in args.iter().enumerate().rev() {
         text = text.replace(&format!("{{{index}}}"), arg);
     }
 

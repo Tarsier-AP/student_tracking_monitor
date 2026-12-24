@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::net::IpAddr;
 
 use super::{MAX_TEXT_LEN, PresenceStatus, Student, StudentId};
@@ -36,7 +37,8 @@ pub struct Computer {
     room: String,
     availability: ComputerAvailability,
     max_student: usize,
-    current_students: Vec<StudentId>,
+    #[serde(deserialize_with = "deserialize_current_students")]
+    current_students: HashSet<StudentId>,
     is_archived: bool,
 }
 
@@ -72,7 +74,7 @@ impl Computer {
             room,
             availability: ComputerAvailability::Online,
             max_student,
-            current_students: Vec::new(),
+            current_students: HashSet::new(),
             is_archived: false,
         })
     }
@@ -193,7 +195,9 @@ impl Computer {
         self.availability = availability;
 
         if was_online && availability != ComputerAvailability::Online {
-            std::mem::take(&mut self.current_students)
+            let mut released: Vec<StudentId> = self.current_students.drain().collect();
+            released.sort();
+            released
         } else {
             Vec::new()
         }
@@ -297,7 +301,7 @@ impl Computer {
         self.max_student
     }
 
-    pub fn students(&self) -> &[StudentId] {
+    pub fn students(&self) -> &HashSet<StudentId> {
         &self.current_students
     }
 
@@ -333,23 +337,19 @@ impl Computer {
 
     pub fn seat(&mut self, student: &mut Student) -> Result<(), String> {
         self.can_seat(student)?;
-        self.current_students.push(student.id);
+        self.current_students.insert(student.id);
         student.occupy();
         Ok(())
     }
 
     pub fn release(&mut self, student: &mut Student) -> bool {
-        let Some(index) = self
-            .current_students
-            .iter()
-            .position(|id| *id == student.id)
-        else {
-            return false;
-        };
+        let removed = self.current_students.remove(&student.id);
 
-        self.current_students.remove(index);
-        student.leave();
-        true
+        if removed {
+            student.leave();
+        }
+
+        removed
     }
 
     pub fn toggle(&mut self) -> Result<Vec<StudentId>, String> {
@@ -361,6 +361,22 @@ impl Computer {
 
         Ok(self.set_availability(next))
     }
+}
+
+fn deserialize_current_students<'de, D>(deserializer: D) -> Result<HashSet<StudentId>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let vec: Vec<StudentId> = serde::Deserialize::deserialize(deserializer)?;
+    let mut set = HashSet::new();
+    for id in vec {
+        if !set.insert(id) {
+            return Err(serde::de::Error::custom(
+                "duplicate student in current_students",
+            ));
+        }
+    }
+    Ok(set)
 }
 
 fn validate_name(name: &str) -> Result<(), String> {
@@ -811,7 +827,7 @@ mod tests {
     fn computer_rejects_capacity_below_current_occupancy() {
         let mut computer = create_computer();
 
-        computer.current_students = vec![StudentId::new(1), StudentId::new(2)];
+        computer.current_students = HashSet::from([StudentId::new(1), StudentId::new(2)]);
 
         assert!(computer.set_max_student(1).is_err());
         assert_eq!(computer.max_student, 2);
@@ -908,7 +924,7 @@ mod tests {
     #[test]
     fn computer_update_is_atomic_when_capacity_is_below_occupancy() {
         let mut computer = create_computer();
-        computer.current_students = vec![StudentId::new(1), StudentId::new(2)];
+        computer.current_students = HashSet::from([StudentId::new(1), StudentId::new(2)]);
 
         assert!(
             computer

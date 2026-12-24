@@ -41,6 +41,7 @@ pub fn unassign_student(
 mod tests {
     use super::*;
     use crate::models::{ComputerAvailability, ComputerId, PresenceStatus, StudentId, UserId};
+    use std::collections::HashSet;
 
     fn make_student(id: u64) -> Student {
         Student::new(
@@ -72,7 +73,7 @@ mod tests {
 
         assert!(assign_student(&mut student, &mut computer, &mut queue).is_ok());
 
-        assert_eq!(computer.students(), [student.id]);
+        assert_eq!(computer.students(), &HashSet::from([student.id]));
         assert_eq!(student.presence_status(), PresenceStatus::AtComputer);
         assert!(queue.is_empty());
     }
@@ -179,7 +180,7 @@ mod tests {
 
         assert!(unassign_student(&mut student, &mut computer, &mut queue).is_err());
 
-        assert_eq!(computer.students(), [student.id]);
+        assert_eq!(computer.students(), &HashSet::from([student.id]));
         assert_eq!(student.presence_status(), PresenceStatus::Waiting);
         assert_eq!(queue.iter().copied().collect::<Vec<_>>(), [student.id]);
     }
